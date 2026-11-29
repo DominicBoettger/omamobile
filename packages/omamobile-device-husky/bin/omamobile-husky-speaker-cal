@@ -56,6 +56,13 @@ MOUNTINFO=${OMAMOBILE_MOUNTINFO:-/proc/self/mountinfo}
 RUNDIR=${OMAMOBILE_RUN_DIR:-/run}
 state=${OMAMOBILE_STATE_DIR:-/var/lib/omamobile}
 marker=$state/speaker-cal-started
+# Removed when a start or --retry run begins, written when it ends
+# (calibrated, skipped or failed) and by --stop-post: the user's WirePlumber
+# waits for it (omamobile-husky-speaker-cal-wait, from the package's
+# wireplumber.service drop-in), so no stream opens the speaker PCM before the
+# calibration had its chance.
+done_stamp=${OMAMOBILE_SPK_DONE:-/run/omamobile/speaker-cal.done}
+mark_done() { mkdir -p "${done_stamp%/*}" 2>/dev/null && : > "$done_stamp" 2>/dev/null || true; }
 # "control=value" to put back, for the amplifier being written
 writing=$RUNDIR/omamobile-husky-speaker-cal.writing
 # the firmware controls this script reads or writes, per amplifier
@@ -189,9 +196,11 @@ case ${1:-start} in
   start) ;;
   --retry) rm -f "$marker" ;;
   check) check; exit ;;
-  --stop-post) stop_post; exit ;;
+  --stop-post) stop_post; rc=$?; mark_done; exit $rc ;;
   *) echo "usage: $0 [start|--retry|check|--stop-post]" >&2; exit 2 ;;
 esac
+rm -f "$done_stamp"
+trap mark_done EXIT
 
 if [[ -e $marker ]]; then
   # No amplifier control is touched here: a firmware load may be what hung.
@@ -231,6 +240,7 @@ cleanup() {
   # only now: a SIGKILL during the put-back leaves it for --stop-post
   rm -f "$writing" "$writing.new"
   rm -f "$marker"; sync -f "$state" 2>/dev/null || sync
+  mark_done
 }
 trap cleanup EXIT
 # bash runs a trap only after the command it waits for (amixer) completes

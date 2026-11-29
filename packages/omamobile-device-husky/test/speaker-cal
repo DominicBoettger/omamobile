@@ -27,6 +27,7 @@ key() { echo "${1// /_}"; }
 listed() { grep -qxF "$1" "$FAKE/ctls"; }
 # a start run must have its marker on disk before the first amixer call
 [[ -n ${TEST_MARKER:-} && ! -s $TEST_MARKER ]] && echo "no-marker $1" >> "$FAKE/log"
+[[ -n ${TEST_STAMP:-} && -e $TEST_STAMP ]] && echo "stamp-during-run $1" >> "$FAKE/log"
 case $1 in
   controls)
     if [[ -s $FAKE/late ]]; then
@@ -156,7 +157,7 @@ loaded_and_run() {
 }
 run() {
   PATH=$T/bin:$PATH FAKE=$F TEST_MARKER=${TEST_MARKER-$st/speaker-cal-started} OMAMOBILE_STATE_DIR=$st \
-    OMAMOBILE_SYSBLOCK=$T/sysblock OMAMOBILE_MOUNTINFO=$T/mountinfo OMAMOBILE_RUN_DIR=$T/run OMAMOBILE_SPK_CTL_WAIT=1 \
+    OMAMOBILE_SYSBLOCK=$T/sysblock OMAMOBILE_MOUNTINFO=$T/mountinfo OMAMOBILE_RUN_DIR=$T/run OMAMOBILE_SPK_CTL_WAIT=1 OMAMOBILE_SPK_DONE=$T/done/speaker-cal.done \
     bash "$script" "$@" 2>&1
 }
 cal_writes() { grep '^cset .* CAL_' "$F/log" || true; }
@@ -511,3 +512,29 @@ rc=0; out=$(TEST_MARKER= run check) || rc=$?
 rc=0; out=$(run bogus) || rc=$?
 [[ $rc == 2 ]] || fail "an unknown argument exits 2"
 pass "check: CAL_SET_STATUS 2 on both amplifiers passes, 1 or unreadable fails, nothing is written"
+
+# the done stamp for the user's WirePlumber: written when a run ends, whatever
+# the outcome, and by --stop-post; never by check
+stamp=$T/done/speaker-cal.done
+reset; loaded_and_run; rm -rf "$T/done"
+rc=0; out=$(run) || rc=$?; [[ $rc == 0 && -e $stamp ]] || fail "a calibration writes the done stamp ($rc): $out"
+reset; : > "$F/ctls"; rm -rf "$T/done"
+rc=0; out=$(run) || rc=$?; [[ $rc == 3 && -e $stamp ]] || fail "a skip without a sound card writes the done stamp ($rc)"
+reset; mkdir -p "$st"; date -Is > "$st/speaker-cal-started"; rm -rf "$T/done"
+rc=0; out=$(run) || rc=$?; [[ $rc == 3 && -e $stamp ]] || fail "a marker skip writes the done stamp ($rc)"
+reset; loaded_and_run; mkcal 1193046 0 1193047 25 0 0 658188 1 658189 26 0 0; rm -rf "$T/done"
+rc=0; out=$(run) || rc=$?; [[ $rc == 1 && -e $stamp ]] || fail "a failed run writes the done stamp ($rc): $out"
+reset; loaded_and_run; rm -rf "$T/done"
+out=$(run check) || true; [[ ! -e $stamp ]] || fail "check writes no done stamp"
+rc=0; out=$(run --stop-post) || rc=$?; [[ $rc == 0 && -e $stamp ]] || fail "--stop-post writes the done stamp ($rc): $out"
+rm -rf "$T/done"
+reset; loaded_and_run; mkdir -p "$T/done"; : > "$stamp"
+rc=0; out=$(TEST_STAMP=$stamp run) || rc=$?
+[[ $rc == 0 && -e $stamp ]] && ! grep -q '^stamp-during-run' "$F/log" || fail "a run removes an old stamp before its first amixer call and writes it at the end ($rc)"
+reset; loaded_and_run; mkdir -p "$st" "$T/done"; date -Is > "$st/speaker-cal-started"; : > "$stamp"
+rc=0; out=$(TEST_STAMP=$stamp run --retry) || rc=$?
+[[ $rc == 0 && -e $stamp ]] && ! grep -q '^stamp-during-run' "$F/log" || fail "--retry removes an old stamp first too ($rc)"
+reset; loaded_and_run; mkdir -p "$T/done"; : > "$stamp"; out=$(run check) || true
+[[ -e $stamp ]] || fail "check keeps the stamp"
+rm -rf "$T/done"
+pass "the done stamp: a real run (start, --retry) removes an old one first; written after a calibration, a skip, a failure and --stop-post, not by check"
