@@ -1,8 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # extract-vendor-firmware: stage device-specific firmware from the owner's
-# own image. Pixel factory images support cheetah, panther, raven, tegu and
-# husky; dipper takes vendor, modem and Bluetooth partition roots (-d).
+# own image. Pixel factory images support cheetah, panther, raven, tegu,
+# husky and akita; dipper takes vendor, modem and Bluetooth partition
+# roots (-d).
 #
 # Proprietary firmware is not ours to redistribute, so Omamobile never
 # ships it. This stages files from the user's own image and renames them to
@@ -117,6 +118,25 @@
 # files wait for their drivers (device/husky/ROADMAP.md). An OTA's vendor.img
 # (from its payload.bin) works as SOURCE as well as a factory image.
 #
+# The Pixel 8a (-d akita; <board> is "google,zuma-akita"), Wi-Fi only:
+#
+#   vendor/firmware/fw_bcmdhd.bin_4383_a3     -> brcm/brcmfmac4383-pcie.<board>.bin         (brcmfmac)
+#   vendor/firmware/bcmdhd.cal_4383_a3        -> brcm/brcmfmac4383-pcie.<board>.txt         (NVRAM)
+#   vendor/firmware/bcmdhd_clm.blob_4383_a3   -> brcm/brcmfmac4383-pcie.<board>.clm_blob    (regulatory)
+#   vendor/firmware/bcmdhd_txcap.blob_4383_a3 -> brcm/brcmfmac4383-pcie.<board>.txcap_blob  (TX capabilities)
+#
+# The radio is the Pixel 9a's BCM4383, and a retail 8a's is the A3 (MP1.0;
+# its default fw_bcmdhd.bin is the same file as _4383_a3; _a0 and _a1 are
+# pre-production silicon's). Stock's bcm4383 dhd_custom_google.c maps the
+# SKUs to G8HHN MMW, G6GPR ROW, G576D JPN and GKV4X NA (its no-SKU value
+# is DEFAULT), and looks for each file as _4383_a3_<rev>_<SKU>, then
+# _4383_a3_<rev>, _4383_a3_<SKU> and _4383_a3, and only after those as
+# the SKU-only _<SKU>. This vendor image has no _4383_a3 name with a
+# revision or a SKU in it (its _MMW and _NA files are SKU-only), so every
+# 8a, whatever its SKU, loads these four; the CLM and TX capability blobs
+# are found the same way. Bluetooth and the other files wait for drivers. An
+# OTA's vendor.img (from its payload.bin) works as SOURCE.
+#
 # Output is a tree rooted at /, under usr/lib/firmware/updates (searched before
 # linux-firmware's files, and not owned by any package). Nothing touches the phone.
 # Each run builds a whole new generation in a staging directory inside OUTDIR,
@@ -175,7 +195,7 @@ Usage: extract-vendor-firmware [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
   -o DIR   staging root to write into (default: ./out/vendor-firmware); a
            successful run replaces this script's earlier outputs there
   -w DIR   scratch directory for the ~1 GB vendor.img (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), panther, raven, tegu, husky or dipper
+  -d DEV   cheetah (default), panther, raven, tegu, husky, akita or dipper
   -s SKU   husky: the hardware SKU (androidboot.hardware.sku), which picks the NVRAM
   -f       skip the device checks (android-info.txt board=$DEVICE, the vendor build.prop);
            dipper always requires vendor/build.prop to identify the backup as dipper
@@ -295,6 +315,20 @@ case $DEVICE_OPT in
       "firmware/cs40l26-dvl.bin|cs40l26-dvl.bin"
       "firmware/cs40l26-calib.wmfw|cs40l26-calib.wmfw"
     ) ;;
+  akita)
+    # Pixel 8a: Wi-Fi only (BCM4383 A3, as the Pixel 9a's, with the TX
+    # capability blob brcmfmac requests on this chip; the header).
+    BOARD="google,zuma-akita"
+    DEVICE="akita"
+    FW_BASE="brcmfmac4383-pcie"
+    WIFI_CHIP="4383a3"
+    BT_CHIP=""
+    MAP=(
+      "firmware/fw_bcmdhd.bin_4383_a3|brcm/$FW_BASE.$BOARD.bin"
+      "firmware/bcmdhd.cal_4383_a3|brcm/$FW_BASE.$BOARD.txt"
+      "firmware/bcmdhd_clm.blob_4383_a3|brcm/$FW_BASE.$BOARD.clm_blob"
+      "firmware/bcmdhd_txcap.blob_4383_a3|brcm/$FW_BASE.$BOARD.txcap_blob"
+    ) ;;
   dipper)
     DEVICE=dipper
     MAP=(
@@ -308,7 +342,7 @@ case $DEVICE_OPT in
       "bluetooth/image/crnv21.bin|qca/Xiaomi/dipper/crnv21.bin"
       "bluetooth/image/crbtfw21.tlv|qca/crbtfw21.tlv"
     ) ;;
-  *) die "unknown device $DEVICE_OPT (cheetah, panther, raven, tegu, husky or dipper)" ;;
+  *) die "unknown device $DEVICE_OPT (cheetah, panther, raven, tegu, husky, akita or dipper)" ;;
 esac
 [[ $DEVICE == husky || -z $SKU ]] || die "-s is for husky only"
 # The camera data flow (tools/extract-camera-data) exists for cheetah only
@@ -517,8 +551,8 @@ done
 
 # The AoC's sensor registry (which sensors this board has, their buses and
 # settings), read by omamobile-sensor-proxy; without it only virtual sensors.
-# husky has no AoC driver yet, so it skips the registry.
-if [[ $DEVICE != husky && $DEVICE != dipper ]]; then
+# husky and akita have no AoC driver yet, so they skip the registry.
+if [[ $DEVICE != husky && $DEVICE != akita && $DEVICE != dipper ]]; then
   reg="$new/usr/share/omamobile/sensors"
   get_dir etc/sensors/registry "$reg" ||
     die "/vendor/etc/sensors/registry is missing from this image or could not be copied"
