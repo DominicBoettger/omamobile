@@ -120,7 +120,10 @@ Item {
     // asks again) keeps the model: a new array resets the grid and rebuilds
     // every cell, a visible flash under a sliding drawer.
     var same = entries.length === apps.length
-    for (var j = 0; same && j < entries.length; j++) same = entries[j] === apps[j]
+    for (var j = 0; same && j < entries.length; j++) {
+      same = entries[j] === apps[j] ||
+        (entries[j] && apps[j] && entries[j].id === apps[j].id && entries[j].name === apps[j].name)
+    }
     if (!same) apps = entries
   }
 
@@ -208,6 +211,8 @@ Item {
     query = typeof payload.query === "string" ? payload.query : ""
     if (!gesture || apps.length === 0) refreshApps()
     opened = true
+    warm = false
+    warmTimer.stop()
     focusInputOnShow = payload.focus === true
     focusDrawer()
     settleTo(true, gesture ? gestureSpeed : 0)
@@ -224,6 +229,8 @@ Item {
     query = ""
     homeSwipe = false
     pulling = false
+    warm = false
+    warmTimer.stop()
     settleTo(false, gestureSpeed)
     gestureSpeed = 0
   }
@@ -388,6 +395,8 @@ Item {
   function gestureBegin() {
     if (opened) return false
     settle.stop()
+    warm = false
+    warmTimer.stop()
     pulling = false
     homeSwipe = true
     return true
@@ -781,7 +790,7 @@ Item {
       // position is drawn on the next frame, never after an idle wake-up.
       FrameAnimation {
         id: drawerTicker
-        running: root.homeSwipe || root.pulling || settle.running
+        running: root.warm || root.homeSwipe || root.pulling || settle.running
         property real since: 0
         onRunningChanged: {
           if (running) { since = root.clock(); return }

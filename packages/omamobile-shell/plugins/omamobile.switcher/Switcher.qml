@@ -425,7 +425,8 @@ Item {
             color: Commons.Color.background
             border.width: 2
             border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
-            opacity: Math.max(0.25, 1 - Math.abs(drag.lift) / Math.max(1, height * 0.9))
+            visible: !card.closing
+            opacity: card.closing ? 0 : Math.max(0.25, 1 - Math.abs(drag.lift) / Math.max(1, height * 0.9))
 
             // Fallback placeholder while capturing SHM preview or if screencopy is unavailable.
             Column {
@@ -508,7 +509,7 @@ Item {
             Timer {
               id: captureRetry
               interval: 220
-              running: root.opened && root.captureReady && !root.closingAll && !card.closing && !preview.hasContent
+              running: root.opened && root.captureReady && !root.closingAll && !card.closing && !root.cardDragging && !preview.hasContent
               onTriggered: preview.captureFrame()
             }
 
@@ -524,14 +525,32 @@ Item {
               target: null
               xAxis.enabled: false
               property real lift: 0
+              property real lastY: 0
+              property double lastT: 0
+              property real velocityY: 0
               onActiveTranslationChanged: {
-                lift = Math.min(0, activeTranslation.y)
-                root.cardDragging = active && Math.abs(lift) > 8
+                if (!active) return
+                var now = Date.now()
+                var dt = Math.max(1, now - lastT)
+                var newLift = Math.min(0, activeTranslation.y)
+                velocityY = ((newLift - lastY) / dt) * 1000
+                lastY = newLift
+                lastT = now
+                lift = newLift
+                root.cardDragging = Math.abs(lift) > 8
               }
               onActiveChanged: {
-                if (active) return
+                if (active) {
+                  if (card.closing) return
+                  springBack.stop()
+                  root.cardDragging = true
+                  lastY = 0
+                  lastT = Date.now()
+                  velocityY = 0
+                  return
+                }
                 root.cardDragging = false
-                if (lift < -card.height * 0.25) {
+                if (lift < -card.height * 0.25 || (lift < -28 && velocityY < -650)) {
                   closeOut.start()
                 } else {
                   springBack.start()
@@ -546,19 +565,19 @@ Item {
             }
 
             // Animate the card off screen while keeping its frozen preview, then
-            // detach ScreencopyView cleanly right before closing the window.
+            // detach ScreencopyView cleanly before closing the window without snapping back.
             property bool closing: false
             SequentialAnimation {
               id: closeOut
               NumberAnimation { target: drag; property: "lift"; to: -card.height * 1.2; duration: 160; easing.type: Easing.InCubic }
               ScriptAction { script: card.closing = true }
               PauseAnimation { duration: 40 }
-              ScriptAction { script: { slot.modelData.close(); drag.lift = 0; stillThere.restart() } }
+              ScriptAction { script: { slot.modelData.close(); stillThere.restart() } }
             }
             Timer {
               id: stillThere
               interval: 1500
-              onTriggered: card.closing = false
+              onTriggered: { card.closing = false; drag.lift = 0 }
             }
           }
         }
