@@ -6,6 +6,8 @@ export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus
 export LIBSEAT_BACKEND=seatd
 export SEATD_SOCK=/run/seatd.sock
 export HOME=/root USER=root TERM=xterm-256color OMARCHY_PATH=/usr/share/omarchy
+: "${MESA_SHADER_CACHE_MAX_SIZE:=4G}"
+export MESA_SHADER_CACHE_MAX_SIZE
 
 install -d -m 0700 "$XDG_RUNTIME_DIR"
 bus_socket=$XDG_RUNTIME_DIR/bus

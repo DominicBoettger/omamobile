@@ -9,9 +9,11 @@ destination=${1:?Usage: ./install DESTDIR}
 install -d \
   "$destination/usr/local/bin" \
   "$destination/etc/modules-load.d" \
+  "$destination/usr/lib/environment.d" \
   "$destination/usr/lib/systemd/system/multi-user.target.wants"
 
 install -m755 bin/laguna-hyprland-session "$destination/usr/local/bin/laguna-hyprland-session"
+install -m644 vendor/environment.d/50-laguna-mesa-cache.conf "$destination/usr/lib/environment.d/50-laguna-mesa-cache.conf"
 install -m644 vendor/modules-load.d/laguna-mustang.conf "$destination/etc/modules-load.d/laguna-mustang.conf"
 install -m644 vendor/systemd/system/laguna-hyprland.service "$destination/usr/lib/systemd/system/laguna-hyprland.service"
 install -m644 vendor/systemd/system/powervr-bind.service "$destination/usr/lib/systemd/system/powervr-bind.service"
