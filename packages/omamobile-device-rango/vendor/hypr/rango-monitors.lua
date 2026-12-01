@@ -7,7 +7,20 @@ hl.monitor({ output = "", mode = "preferred", position = "auto", scale = omarchy
 local omarchy_gdk_scale = 2
 hl.env("GDK_SCALE", tostring(omarchy_gdk_scale))
 
+-- Unbind Omarchy laptop lid/clamshell handlers; rango handles dual panels here.
+hl.unbind("switch:on:Lid Switch")
+hl.unbind("switch:off:Lid Switch")
+hl.unbind("switch:on:Apple SMC power/lid events")
+hl.unbind("switch:off:Apple SMC power/lid events")
+
+local active_panel = nil
+
 local function activate_cover()
+  if active_panel == "cover" then
+    return
+  end
+  active_panel = "cover"
+  -- Strictly non-overlapping: disable old panel first so dc9x00 active_mask resets cleanly.
   hl.monitor({ output = "DSI-2", disabled = true })
   hl.monitor({ output = "DSI-1", mode = "preferred", position = "0x0", scale = 2.4, disabled = false })
   hl.device({ name = "stmicroelectronics-fst2-touchscreen", output = "DSI-2", transform = 0, enabled = false })
@@ -16,8 +29,17 @@ local function activate_cover()
 end
 
 local function activate_inner()
+  if active_panel == "inner" then
+    return
+  end
+  local switching = (active_panel ~= nil)
+  active_panel = "inner"
+  -- Strictly non-overlapping: disable old panel first so dc9x00 active_mask resets cleanly.
   hl.monitor({ output = "DSI-1", disabled = true })
   hl.monitor({ output = "DSI-2", mode = "preferred", position = "0x0", scale = 2, transform = 3, disabled = false })
+  if switching then
+    os.execute("omarchy-brightness-display on >/dev/null 2>&1 &")
+  end
   hl.device({ name = "synaptics-touchcomm-touchscreen", output = "DSI-1", transform = 0, enabled = false })
   hl.device({ name = "stmicroelectronics-fst2-touchscreen", output = "DSI-2", transform = 0, enabled = true })
   os.execute("killall -TERM squeekboard >/dev/null 2>&1 &")
@@ -44,5 +66,3 @@ end
 
 hl.bind("switch:on:gpio-keys", activate_cover, { locked = true })
 hl.bind("switch:off:gpio-keys", activate_inner, { locked = true })
-hl.bind("switch:on:Lid Switch", activate_cover, { locked = true })
-hl.bind("switch:off:Lid Switch", activate_inner, { locked = true })

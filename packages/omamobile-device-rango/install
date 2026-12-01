@@ -14,6 +14,7 @@ install -d \
   "$destination/usr/lib/systemd/system/multi-user.target.wants"
 
 install -m755 bin/laguna-hyprland-session "$destination/usr/local/bin/laguna-hyprland-session"
+install -m644 vendor/environment.d/40-omamobile-power-key.conf "$destination/usr/lib/environment.d/40-omamobile-power-key.conf"
 install -m644 vendor/environment.d/50-laguna-mesa-cache.conf "$destination/usr/lib/environment.d/50-laguna-mesa-cache.conf"
 install -m755 bin/rango-lid-state "$destination/usr/local/bin/rango-lid-state"
 install -m644 vendor/hypr/rango-monitors.lua "$destination/usr/share/omamobile/hypr/rango-monitors.lua"
