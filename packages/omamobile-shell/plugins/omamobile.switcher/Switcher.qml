@@ -47,7 +47,7 @@ Item {
 
   Timer {
     id: captureSettle
-    interval: 30
+    interval: 60
     onTriggered: root.captureReady = root.opened
   }
 
@@ -343,8 +343,11 @@ Item {
         preferredHighlightBegin: (width - cardWidth) / 2
         preferredHighlightEnd: (width + cardWidth) / 2
         boundsBehavior: Flickable.StopAtBounds
-        highlightMoveDuration: 180
-        cacheBuffer: cardWidth * 3
+        pixelAligned: true
+        flickDeceleration: 3000
+        maximumFlickVelocity: 2400
+        highlightMoveDuration: 150
+        cacheBuffer: cardWidth * 4
         model: root.windows
 
         // A card is always centred, its neighbours peeking in at the sides: a
@@ -501,24 +504,20 @@ Item {
               id: preview
               anchors.fill: parent
               anchors.margins: card.border.width
-              readonly property bool nearViewport: cards.count <= 2 || Math.abs(slot.index - cards.currentIndex) <= 1
               // Capture a single snapshot once the switcher surface has settled
               // (live: true thrashed SHM on software rendering and failed mid-transition).
-              captureSource: root.opened && root.captureReady && !root.closingAll && !card.closing && nearViewport ? slot.modelData : null
+              captureSource: root.opened && root.captureReady && !root.closingAll && !card.closing ? slot.modelData : null
               live: false
+              smooth: !cards.moving && !cards.flicking && !root.cardDragging
               opacity: hasContent ? 1 : 0
-              onCaptureSourceChanged: {
-                captureRetry.attempts = 0
-                if (captureSource && !hasContent) captureFrame()
-              }
-              Component.onCompleted: if (captureSource && !hasContent) captureFrame()
+              onCaptureSourceChanged: captureRetry.attempts = 0
             }
 
             Timer {
               id: captureRetry
               property int attempts: 0
-              interval: 280
-              running: root.opened && root.captureReady && !root.closingAll && !card.closing && !root.cardDragging && preview.nearViewport && !preview.hasContent && attempts < 2
+              interval: 120
+              running: root.opened && root.captureReady && !root.closingAll && !card.closing && !root.cardDragging && !cards.moving && !cards.flicking && !preview.hasContent && attempts < 3
               onTriggered: {
                 attempts += 1
                 preview.captureFrame()
