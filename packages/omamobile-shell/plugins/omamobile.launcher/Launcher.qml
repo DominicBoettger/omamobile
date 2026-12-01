@@ -461,10 +461,9 @@ Item {
           onActiveTranslationChanged: swipeY = activeTranslation.y
           onActiveChanged: {
             if (active) swipeY = 0
-            // Through the CLI, like Omarchy's background does: a plugin may
-            // only summon panels it owns, and the switcher is its own plugin.
+            // In-process when Switcher is loaded, CLI fallback otherwise.
             else if (swipeY < -24)
-              Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.switcher", "{}"])
+              root.showRecents()
           }
         }
 
@@ -616,6 +615,12 @@ Item {
   }
   readonly property var voice: voiceLink.item ? voiceLink.item.voice : null
 
+  Loader {
+    id: switcherLink
+    source: Qt.resolvedUrl("../omamobile.switcher/SwitcherLinkClient.qml")
+  }
+  readonly property var switcher: switcherLink.item ? switcherLink.item.switcher : null
+
   // A hold on the pill (over an app) or the search pill (the home screen):
   // the voice bar, listening, with a haptic tick as the hold takes, as
   // Android's assistant gesture does (feedbackd's button-pressed, so the
@@ -659,8 +664,11 @@ Item {
   }
 
   function showRecents() {
-    // Through the CLI, like the dock's swipe: a plugin may only summon
-    // panels it owns, and the switcher is its own plugin.
+    if (root.switcher && typeof root.switcher.summon === "function") {
+      root.switcher.summon("{}")
+      return
+    }
+    // Fallback for harnesses without SwitcherLink loaded (and isolated tests).
     Quickshell.execDetached(["omarchy-shell", "shell", "summon", "omamobile.switcher", "{}"])
   }
 
@@ -1264,8 +1272,14 @@ Item {
         // Over the open drawer a swipe only closes it: recent apps from
         // there left the drawer half open over the next app.
         if (recents || root.opened) return
+        if (swipeY < -140) {
+          hold.stop()
+          swipe.recents = true
+          root.showRecents()
+          return
+        }
         if (swipeY < -48) {
-          if (Math.abs(swipeY - lastY) > 6 || !hold.running) {
+          if (Math.abs(swipeY - lastY) > 16 || !hold.running) {
             lastY = swipeY
             hold.restart()
           }
@@ -1293,11 +1307,10 @@ Item {
 
     Timer {
       id: hold
-      interval: 280
+      interval: 180
       onTriggered: {
         if (!swipe.active || swipe.recents || root.opened) return
         swipe.recents = true
-        Quickshell.execDetached(["sh", "-c", "command -v fbcli >/dev/null 2>&1 && exec fbcli -E button-pressed"])
         root.showRecents()
       }
     }

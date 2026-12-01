@@ -8,6 +8,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "Readable.js" as Readable
+import "SwitcherLink.js" as SwitcherLink
 import "SwitcherModel.js" as SwitcherModel
 
 // Recent apps, after Android: every open window as a card with a live
@@ -46,7 +47,7 @@ Item {
 
   Timer {
     id: captureSettle
-    interval: 100
+    interval: 30
     onTriggered: root.captureReady = root.opened
   }
 
@@ -73,6 +74,14 @@ Item {
     captureSettle.stop()
     closeActions()
   }
+
+  function summon(payloadJson) {
+    if (shell && typeof shell.summon === "function") shell.summon(pluginId, payloadJson || "{}")
+    else open(payloadJson || "{}")
+  }
+
+  Component.onCompleted: SwitcherLink.publish(root)
+  Component.onDestruction: SwitcherLink.withdraw(root)
 
   function dismiss() {
     if (shell && typeof shell.hide === "function") shell.hide(pluginId)
@@ -283,18 +292,12 @@ Item {
       visible: root.opened
       anchors { top: true; bottom: true; left: true; right: true }
       exclusionMode: ExclusionMode.Ignore
-      color: "transparent"
+      color: Commons.Color.menu.background
       WlrLayershell.namespace: "omamobile-switcher"
       WlrLayershell.layer: WlrLayer.Overlay
       WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
 
       onVisibleChanged: if (visible) cards.centreOn(0)
-
-      Rectangle {
-        anchors.fill: parent
-        color: Commons.Color.menu.background
-        opacity: 0.94
-      }
 
       // Tapping empty space goes back to whatever was on screen.
       MouseArea {
@@ -341,6 +344,7 @@ Item {
         preferredHighlightEnd: (width + cardWidth) / 2
         boundsBehavior: Flickable.StopAtBounds
         highlightMoveDuration: 180
+        cacheBuffer: cardWidth * 3
         model: root.windows
 
         // A card is always centred, its neighbours peeking in at the sides: a
@@ -418,15 +422,14 @@ Item {
 
             width: parent.width
             height: parent.height - title.height - Style.space(8)
-            y: title.height + Style.space(8)
-            transform: Translate { y: drag.lift }
+            y: Math.round(title.height + Style.space(8) + drag.lift)
             radius: Style.cornerRadius
             clip: true
             color: Commons.Color.background
             border.width: 2
             border.color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.25)
             visible: !card.closing
-            opacity: card.closing ? 0 : Math.max(0.25, 1 - Math.abs(drag.lift) / Math.max(1, height * 0.9))
+            opacity: card.closing ? 0 : 1
 
             // Fallback placeholder while capturing SHM preview or if screencopy is unavailable.
             Column {
@@ -498,19 +501,28 @@ Item {
               id: preview
               anchors.fill: parent
               anchors.margins: card.border.width
+              readonly property bool nearViewport: cards.count <= 2 || Math.abs(slot.index - cards.currentIndex) <= 1
               // Capture a single snapshot once the switcher surface has settled
               // (live: true thrashed SHM on software rendering and failed mid-transition).
-              captureSource: root.opened && root.captureReady && !root.closingAll && !card.closing ? slot.modelData : null
+              captureSource: root.opened && root.captureReady && !root.closingAll && !card.closing && nearViewport ? slot.modelData : null
               live: false
               opacity: hasContent ? 1 : 0
-              onCaptureSourceChanged: if (captureSource) captureFrame()
+              onCaptureSourceChanged: {
+                captureRetry.attempts = 0
+                if (captureSource && !hasContent) captureFrame()
+              }
+              Component.onCompleted: if (captureSource && !hasContent) captureFrame()
             }
 
             Timer {
               id: captureRetry
-              interval: 220
-              running: root.opened && root.captureReady && !root.closingAll && !card.closing && !root.cardDragging && !preview.hasContent
-              onTriggered: preview.captureFrame()
+              property int attempts: 0
+              interval: 280
+              running: root.opened && root.captureReady && !root.closingAll && !card.closing && !root.cardDragging && preview.nearViewport && !preview.hasContent && attempts < 2
+              onTriggered: {
+                attempts += 1
+                preview.captureFrame()
+              }
             }
 
             // Tap to switch; hold for "Show with…" and "Move to its own screen".
@@ -524,6 +536,7 @@ Item {
               id: drag
               target: null
               xAxis.enabled: false
+              dragThreshold: 8
               property real lift: 0
               property real lastY: 0
               property double lastT: 0
@@ -537,20 +550,19 @@ Item {
                 lastY = newLift
                 lastT = now
                 lift = newLift
-                root.cardDragging = Math.abs(lift) > 8
+                if (newLift < -6) root.cardDragging = true
               }
               onActiveChanged: {
                 if (active) {
                   if (card.closing) return
                   springBack.stop()
-                  root.cardDragging = true
                   lastY = 0
                   lastT = Date.now()
                   velocityY = 0
                   return
                 }
                 root.cardDragging = false
-                if (lift < -card.height * 0.25 || (lift < -28 && velocityY < -650)) {
+                if (lift < -card.height * 0.22 || (lift < -24 && velocityY < -500)) {
                   closeOut.start()
                 } else {
                   springBack.start()
@@ -561,7 +573,7 @@ Item {
             NumberAnimation {
               id: springBack
               target: drag; property: "lift"; to: 0
-              duration: 160; easing.type: Easing.OutCubic
+              duration: 120; easing.type: Easing.OutCubic
             }
 
             // Animate the card off screen while keeping its frozen preview, then
@@ -569,9 +581,9 @@ Item {
             property bool closing: false
             SequentialAnimation {
               id: closeOut
-              NumberAnimation { target: drag; property: "lift"; to: -card.height * 1.2; duration: 160; easing.type: Easing.InCubic }
+              NumberAnimation { target: drag; property: "lift"; to: -card.height * 1.2; duration: 100; easing.type: Easing.InCubic }
               ScriptAction { script: card.closing = true }
-              PauseAnimation { duration: 40 }
+              PauseAnimation { duration: 20 }
               ScriptAction { script: { slot.modelData.close(); stillThere.restart() } }
             }
             Timer {
