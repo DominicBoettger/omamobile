@@ -139,7 +139,7 @@ screen_off() {
      [[ $(</sys/class/backlight/"$device"/bl_power) != 0 ]]; then
     return 0
   fi
-  hyprctl monitors -j 2>/dev/null | jq -e 'any(.[]; .dpmsStatus == false)' >/dev/null
+  hyprctl monitors -j 2>/dev/null | jq -e '[.[] | select(.disabled != true)] | length > 0 and all(.[]; .dpmsStatus == false)' >/dev/null
 }
 
 # The chord marker is cleared on power's release, but Hyprland drops that
