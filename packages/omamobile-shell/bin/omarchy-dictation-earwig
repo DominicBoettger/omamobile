@@ -1,0 +1,56 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# omarchy:summary=Record dictation using Earwig
+# omarchy:args=<start|stop|toggle|cancel>
+set -euo pipefail
+
+earwig_state() {
+  local json
+  json=$(earwig status 2>/dev/null) || { echo "stopped"; return 0; }
+  python3 -c '
+import json, sys
+try:
+    d = json.load(sys.stdin)
+    st = d.get("state") or {}
+    name = st.get("state") or "idle"
+    latched = "1" if st.get("latched") else "0"
+    print(f"{name} {latched}")
+except Exception:
+    print("stopped 0")
+' <<<"$json"
+}
+
+case "${1:-}" in
+  start)
+    read -r state _ <<<"$(earwig_state)"
+    case "$state" in
+      recording) exit 0 ;;
+      finalizing) echo "Earwig is still transcribing." >&2; exit 1 ;;
+      stopped) echo "Earwig is not running. Start earwig.service." >&2; exit 1 ;;
+      *) exec earwig toggle ;;
+    esac
+    ;;
+  stop)
+    read -r state latched <<<"$(earwig_state)"
+    case "$state" in
+      idle|finalizing|stopped) exit 0 ;;
+      recording)
+        if [[ $latched == "0" ]]; then
+          exec earwig release
+        fi
+        exec earwig toggle
+        ;;
+      *) exit 0 ;;
+    esac
+    ;;
+  toggle)
+    exec earwig toggle
+    ;;
+  cancel)
+    exec earwig cancel
+    ;;
+  *)
+    echo "Usage: omarchy dictation earwig <start|stop|toggle|cancel>" >&2
+    exit 1
+    ;;
+esac

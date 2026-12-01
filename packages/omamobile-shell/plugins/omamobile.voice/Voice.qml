@@ -96,6 +96,21 @@ Item {
   readonly property string runtimeDir: Quickshell.env("XDG_RUNTIME_DIR") || "/tmp"
   readonly property string transcriptPath: VoiceModel.transcriptPath(runtimeDir)
   readonly property string statePath: runtimeDir + "/voxtype/state"
+  property string dictationBackend: "voxtype"
+  readonly property bool usingEarwig: dictationBackend === "earwig"
+  readonly property string backendName: VoiceModel.backendLabel(dictationBackend)
+  property string earwigTranscript: ""
+  property bool earwigAlreadyInserted: false
+  onUsingEarwigChanged: if (usingEarwig) { earwigStatusProc.running = false; earwigStatusProc.running = true }
+
+  FileView {
+    path: Quickshell.env("HOME") + "/.config/omarchy/defaults/dictation"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.dictationBackend = VoiceModel.normalizeBackend(text())
+    onLoadFailed: root.dictationBackend = "voxtype"
+  }
   readonly property bool appOnScreen: !!Hyprland.focusedWorkspace && Hyprland.focusedWorkspace.toplevels.values.length > 0
   // The app in front is an agent's terminal (Omarchy's one class for them).
   readonly property bool agentInFront: appOnScreen && !!ToplevelManager.activeToplevel
@@ -190,11 +205,11 @@ Item {
     printErrors: false
     onFileChanged: reload()
     onLoaded: {
-      root.modelId = VoiceModel.configModel(text())
+      if (!root.usingEarwig) root.modelId = VoiceModel.configModel(text())
       root.maxSeconds = VoiceModel.configMaxSeconds(text())
     }
     onLoadFailed: {
-      root.modelId = "base.en"
+      if (!root.usingEarwig) root.modelId = "base.en"
       root.maxSeconds = VoiceModel.MAX_SECONDS
     }
   }
@@ -215,7 +230,7 @@ Item {
   Process {
     id: durationProc
     onExited: function(exitCode) {
-      if (exitCode !== 0) root.durationError = "Voxtype didn't take the new length (exit " + exitCode + ")."
+      if (exitCode !== 0) root.durationError = root.backendName + " didn't take the new length (exit " + exitCode + ")."
     }
   }
 
@@ -268,7 +283,7 @@ Item {
   Process {
     id: switchProc
     onExited: function(exitCode) {
-      if (exitCode !== 0) root.modelError = "Voxtype didn't take the model (exit " + exitCode + ")."
+      if (exitCode !== 0) root.modelError = root.backendName + " didn't take the model (exit " + exitCode + ")."
     }
   }
 
@@ -389,12 +404,12 @@ Item {
     chooserOpen = false
     if (phase === "starting") { pendingStop = true; return "pending" }
     if (phase !== "listening") return "idle"
-    Quickshell.execDetached(VoiceModel.STOP_ARGV)
+    Quickshell.execDetached(VoiceModel.stopArgv(root.dictationBackend))
     return "ok"
   }
 
   function cancel() {
-    if (busy && mine) Quickshell.execDetached(VoiceModel.CANCEL_ARGV)
+    if (busy && mine) Quickshell.execDetached(VoiceModel.cancelArgv(root.dictationBackend))
     reset()
     return "ok"
   }
@@ -424,11 +439,13 @@ Item {
     pendingStop = false
     levels = []
     elapsed = 0
+    earwigTranscript = ""
+    earwigAlreadyInserted = false
     startProc.running = false
-    startProc.command = VoiceModel.startArgv(transcriptPath)
+    startProc.command = VoiceModel.startArgv(transcriptPath, root.dictationBackend)
     startProc.running = true
     startTimeout.restart()
-    stateFile.reload()
+    if (!root.usingEarwig) stateFile.reload()
   }
 
   function reset() {
@@ -468,14 +485,15 @@ Item {
       elapsed = 0
       if (pendingStop) {
         pendingStop = false
-        Quickshell.execDetached(VoiceModel.STOP_ARGV)
+        Quickshell.execDetached(VoiceModel.stopArgv(root.dictationBackend))
       }
     }
     if (was === "listening" && r.phase !== "listening") spoke = elapsed
     phase = r.phase
     if (r.read) {
       readTries = 0
-      readTimer.restart()
+      if (root.usingEarwig && root.earwigTranscript !== "") applyTranscript(root.earwigTranscript)
+      else readTimer.restart()
     }
   }
 
@@ -489,7 +507,8 @@ Item {
     transcript = r.text
     editor.text = r.text
     errorText = r.error
-    if (r.argv) Quickshell.execDetached(r.argv)
+    if (r.argv && !(root.usingEarwig && root.earwigAlreadyInserted && dest === "type"))
+      Quickshell.execDetached(r.argv)
     if (r.send) sendAsk(r.text)
     phase = r.phase
     // The final words take the preview's place for a moment, then the bar
@@ -527,11 +546,11 @@ Item {
   FileView {
     id: stateFile
     path: root.statePath
-    watchChanges: true
+    watchChanges: !root.usingEarwig
     printErrors: false
-    onFileChanged: reload()
-    onLoaded: root.handleVox(text())
-    onLoadFailed: root.handleVox("")
+    onFileChanged: if (!root.usingEarwig) reload()
+    onLoaded: if (!root.usingEarwig) root.handleVox(text())
+    onLoadFailed: if (!root.usingEarwig) root.handleVox("")
   }
 
   // The state file's watch can miss a daemon that (re)created it: read it
@@ -539,28 +558,76 @@ Item {
   Timer {
     interval: 500
     repeat: true
-    running: root.busy
+    running: !root.usingEarwig && root.busy
     onTriggered: stateFile.reload()
   }
 
   Process {
-    id: startProc
+    id: earwigStatusProc
+    command: ["earwig", "status"]
+    stdout: StdioCollector { id: earwigStatusOut; waitForEnd: true }
     onExited: function(exitCode) {
-      if (exitCode !== 0 && root.phase === "starting")
-        root.fail("Voxtype isn't running. Start voxtype.service, or install it with Install > AI > Dictation.")
+      if (exitCode !== 0 || !root.usingEarwig) return
+      var m = VoiceModel.parseEarwigModel(earwigStatusOut.text)
+      if (m) root.modelId = m
+    }
+  }
+
+  Process {
+    id: earwigEvents
+    command: ["earwig", "events"]
+    running: root.usingEarwig && root.busy
+    stdout: SplitParser {
+      onRead: function(line) {
+        var ev = VoiceModel.parseEarwigEvent(line)
+        if (!ev) return
+        if (ev.kind === "state") root.handleVox(ev.state)
+        else if (ev.kind === "text") {
+          root.earwigTranscript = ev.text
+          root.earwigAlreadyInserted = ev.inserted
+        } else if (ev.kind === "empty") {
+          root.earwigTranscript = ""
+          root.earwigAlreadyInserted = false
+        } else if (ev.kind === "error") {
+          root.fail(ev.message)
+        }
+      }
+    }
+  }
+
+  Process {
+    id: startProc
+    stderr: StdioCollector { id: startErr; waitForEnd: true }
+    onExited: function(exitCode) {
+      if (exitCode !== 0 && root.phase === "starting") {
+        var msg = (startErr.text || "").replace(/^voxtype:\s*/i, "").trim()
+        root.fail(msg.length > 0 ? msg
+          : (root.usingEarwig ? "Earwig isn't running. Start earwig.service."
+                              : "Voxtype isn't running. Start voxtype.service, or install it with Install > AI > Dictation."))
+      }
     }
   }
 
   Timer {
     id: startTimeout
     interval: 4000
-    onTriggered: if (root.phase === "starting") root.fail("Voxtype didn't start listening. Is voxtype.service running?")
+    onTriggered: if (root.phase === "starting")
+      root.fail(root.usingEarwig ? "Earwig didn't start listening. Is earwig.service running?"
+                                 : "Voxtype didn't start listening. Is voxtype.service running?")
   }
 
   Timer {
     id: readTimer
     interval: 200
-    onTriggered: { readProc.running = false; readProc.running = true }
+    onTriggered: {
+      if (root.usingEarwig) {
+        if (root.earwigTranscript !== "" || root.readTries >= 4) root.applyTranscript(root.earwigTranscript)
+        else { root.readTries++; readTimer.restart() }
+        return
+      }
+      readProc.running = false
+      readProc.running = true
+    }
   }
 
   Process {
@@ -573,7 +640,7 @@ Item {
   Process {
     id: levelBridge
     command: ["voxtype-audio-bridge"]
-    running: root.listening && root.mine
+    running: !root.usingEarwig && root.listening && root.mine
     stdout: SplitParser {
       onRead: function(line) {
         var frame = VoiceModel.parseLevel(line)
@@ -594,7 +661,7 @@ Item {
   Process {
     id: previewProc
     command: VoiceModel.PREVIEW_ARGV
-    running: VoiceModel.previewRuns(root.phase, root.mine, root.settings.livePreview)
+    running: !root.usingEarwig && VoiceModel.previewRuns(root.phase, root.mine, root.settings.livePreview)
     stdout: SplitParser {
       onRead: function(line) {
         var p = VoiceModel.parsePartial(line)

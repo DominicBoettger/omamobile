@@ -250,6 +250,26 @@ test("haptic ticks: listening starting and ending", () => {
   assert.ok(M.HAPTIC_ARGV[2].includes("fbcli -E button-pressed"))
 })
 
+test("dictation backends: earwig vs voxtype argv and events", () => {
+  assert.strictEqual(M.normalizeBackend("earwig\n"), "earwig")
+  assert.strictEqual(M.normalizeBackend("superwhisper"), "voxtype")
+  assert.strictEqual(M.normalizeBackend(""), "voxtype")
+  assert.strictEqual(M.backendLabel("earwig"), "Earwig")
+  assert.strictEqual(M.backendLabel("voxtype"), "Voxtype")
+  assert.deepStrictEqual(M.startArgv("/run/user/0/omamobile-voice.txt", "earwig"), ["omarchy-dictation-earwig", "start"])
+  assert.deepStrictEqual(M.stopArgv("earwig"), ["omarchy-dictation-earwig", "stop"])
+  assert.deepStrictEqual(M.cancelArgv("earwig"), ["earwig", "cancel"])
+  assert.deepStrictEqual(M.stopArgv("voxtype"), M.STOP_ARGV)
+  assert.deepStrictEqual(M.cancelArgv("voxtype"), M.CANCEL_ARGV)
+  assert.deepStrictEqual(M.parseEarwigEvent('{"event":"status","status":{"state":{"state":"recording"}}}'), { kind: "state", state: "recording" })
+  assert.deepStrictEqual(M.parseEarwigEvent('{"event":"state","state":{"state":"finalizing"}}'), { kind: "state", state: "transcribing" })
+  assert.deepStrictEqual(M.parseEarwigEvent('{"event":"inserted","text":"hello world"}'), { kind: "text", text: "hello world", inserted: true })
+  assert.deepStrictEqual(M.parseEarwigEvent('{"event":"insert-failed","text":"hello"}'), { kind: "text", text: "hello", inserted: false })
+  assert.deepStrictEqual(M.parseEarwigEvent('{"event":"nothing-inserted"}'), { kind: "empty" })
+  assert.deepStrictEqual(M.parseEarwigEvent('{"event":"model-not-ready"}'), { kind: "error", message: "Earwig is not ready." })
+  assert.strictEqual(M.parseEarwigModel('{"model":{"model":"parakeet-tdt-ctc-110m"}}'), "parakeet-tdt-ctc-110m")
+})
+
 let failed = 0
 for (const [name, fn] of tests) {
   try {
