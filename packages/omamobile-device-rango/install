@@ -1,0 +1,22 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage omamobile-device-rango into DESTDIR.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+destination=${1:?Usage: ./install DESTDIR}
+[[ $destination == /* && $destination != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
+
+install -d \
+  "$destination/usr/local/bin" \
+  "$destination/usr/share/omamobile/hypr" \
+  "$destination/etc/modules-load.d" \
+  "$destination/usr/lib/systemd/system/multi-user.target.wants"
+
+install -m755 bin/laguna-hyprland-session "$destination/usr/local/bin/laguna-hyprland-session"
+install -m755 bin/rango-lid-state "$destination/usr/local/bin/rango-lid-state"
+install -m644 vendor/hypr/rango-monitors.lua "$destination/usr/share/omamobile/hypr/rango-monitors.lua"
+install -m644 vendor/modules-load.d/laguna-rango.conf "$destination/etc/modules-load.d/laguna-rango.conf"
+install -m644 vendor/systemd/system/laguna-hyprland.service "$destination/usr/lib/systemd/system/laguna-hyprland.service"
+install -m644 vendor/systemd/system/powervr-bind.service "$destination/usr/lib/systemd/system/powervr-bind.service"
+ln -sfn ../laguna-hyprland.service "$destination/usr/lib/systemd/system/multi-user.target.wants/laguna-hyprland.service"
+ln -sfn ../powervr-bind.service "$destination/usr/lib/systemd/system/multi-user.target.wants/powervr-bind.service"
