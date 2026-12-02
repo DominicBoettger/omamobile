@@ -75,6 +75,9 @@ function parseEarwigEvent(line) {
     var s = o.state.state
     return { kind: "state", state: s === "finalizing" ? "transcribing" : s }
   }
+  if (o.event === "level" && typeof o.level === "number" && isFinite(o.level)) {
+    return { kind: "level", rms: o.level }
+  }
   if (o.event === "inserted" || o.event === "insert-failed") {
     return { kind: "text", text: String(o.text || ""), inserted: o.event === "inserted" }
   }

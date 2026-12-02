@@ -7,13 +7,17 @@ destination=${1:?Usage: ./install DESTDIR}
 [[ $destination == /* && $destination != "/" ]] || { echo "Use an absolute staging directory" >&2; exit 1; }
 
 install -d \
+  "$destination/usr/bin" \
   "$destination/usr/local/bin" \
+  "$destination/usr/lib/udev/rules.d" \
   "$destination/usr/share/omamobile/hypr" \
   "$destination/etc/modules-load.d" \
   "$destination/usr/lib/environment.d" \
   "$destination/usr/lib/systemd/system/multi-user.target.wants"
 
+install -m755 bin/omamobile-wlan-mac "$destination/usr/bin/omamobile-wlan-mac"
 install -m755 bin/laguna-hyprland-session "$destination/usr/local/bin/laguna-hyprland-session"
+install -m644 vendor/udev/rules.d/80-omamobile-wlan-mac.rules "$destination/usr/lib/udev/rules.d/80-omamobile-wlan-mac.rules"
 install -m644 vendor/environment.d/40-omamobile-power-key.conf "$destination/usr/lib/environment.d/40-omamobile-power-key.conf"
 install -m644 vendor/environment.d/50-laguna-mesa-cache.conf "$destination/usr/lib/environment.d/50-laguna-mesa-cache.conf"
 install -m755 bin/rango-lid-state "$destination/usr/local/bin/rango-lid-state"
