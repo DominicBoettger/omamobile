@@ -107,6 +107,16 @@ make_vendor() {
     for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do echo "WMDR $f $g" > "$v/firmware/$f"; done
     return
   fi
+  if [[ $dev == akita ]]; then
+    # The chip revision's four files, beside a region NVRAM the tool must not take
+    printf 'fictional 4383a3-roml Version=20.0.1 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin_4383_a3"
+    printf 'NVRAMRev=%s\n' "$g" > "$v/firmware/bcmdhd.cal_4383_a3"
+    printf 'NVRAMRev=region-%s\n' "$g" > "$v/firmware/bcmdhd.cal_MMW"
+    echo "clm $g" > "$v/firmware/bcmdhd_clm.blob_4383_a3"
+    echo "txcap $g" > "$v/firmware/bcmdhd_txcap.blob_4383_a3"
+    echo "{\"accel\": \"$g\"}" > "$v/etc/sensors/registry/fictional_accel.json"
+    return
+  fi
   printf 'fictional 4389c1-roml Version=1.0.1 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin"
   printf 'NVRAMRev=%s\n' "$g" > "$v/firmware/bcmdhd.cal"
   echo "clm $g" > "$v/firmware/bcmdhd_clm.blob"
@@ -135,6 +145,7 @@ mfc_fw() {
 make_vendor "$t/v1" cheetah gen1
 make_vendor "$t/v2" cheetah gen2
 make_vendor "$t/husky" husky gen3
+make_vendor "$t/akita" akita gen5
 make_vendor "$t/panther" panther gen4
 
 # Dipper reads local backup copies and keeps the split modem firmware beside
@@ -304,6 +315,29 @@ else
   cat "$t/log"; fail "husky: a run over a cheetah generation succeeds"
 fi
 
+o=$t/akita-reuse n=$failed
+seed "$o"
+if run "$t/akita" "$t/ext4.img" -d akita -o "$o"; then
+  [[ ! -e $o/usr/share/omamobile/sensors ]] || fail "akita: no sensor registry (no AoC driver yet)"
+  [[ $(listed "$o" | tr '\n' ' ') == "brcm/brcmfmac4383-pcie.google,zuma-akita.bin brcm/brcmfmac4383-pcie.google,zuma-akita.clm_blob brcm/brcmfmac4383-pcie.google,zuma-akita.txcap_blob brcm/brcmfmac4383-pcie.google,zuma-akita.txt " ]] ||
+    fail "akita: the checksum list names akita's four Wi-Fi files only"
+  [[ $(find "$o/$FW" -type f | wc -l) == 4 ]] || fail "akita: no cheetah firmware stays"
+  [[ $(cat "$o/$FW/brcm/brcmfmac4383-pcie.google,zuma-akita.txt") == "NVRAMRev=gen5" ]] ||
+    fail "akita: the NVRAM is the chip revision's, not a region's"
+  ! grep -q 'Bluetooth patch' "$t/log" || fail "akita: no Bluetooth patch is reported"
+  pass_since "$n" "akita: a run over a cheetah generation leaves only akita's Wi-Fi files"
+else
+  cat "$t/log"; fail "akita: a run over a cheetah generation succeeds"
+fi
+
+o=$t/akita-wrong n=$failed
+if run "$t/husky" "$t/ext4.img" -d akita -o "$o"; then
+  fail "akita: husky's vendor image is refused"
+else
+  grep -qF "vendor partition is for 'husky', not akita" "$t/log" || { cat "$t/log"; fail "akita: the refusal names the vendor's device"; }
+  pass_since "$n" "akita: another device's vendor image is refused"
+fi
+
 o=$t/panther-out n=$failed
 rm -rf "$o"
 if run "$t/panther" "$t/ext4.img" -d panther -o "$o"; then
@@ -432,6 +466,63 @@ for root in / // /usr/.. "$t/link-to-root"; do
     pass "$name: refused before anything is written"
   fi
 done
+rm -rf "$t/work-root"
+if "$EVF" -w "$t/work-root" -o "" "$t/junk.img" > "$t/log" 2>&1; then
+  fail "-o '' (empty): refused"
+elif [[ $(sed -n '/^error: /p' "$t/log") != "error: can't resolve -o ''" || -e $t/work-root ]]; then
+  cat "$t/log"; fail "-o '' (empty): refused before anything is written"
+else
+  pass "-o '' (empty): refused before anything is written"
+fi
+nl_bind=$t/root-nl$'\n'
+mkdir -p "$t/root-bind" "$nl_bind"
+wrap=()
+bwrap_cmd=(bwrap --ro-bind / / --dev /dev --proc /proc --bind "$t" "$t" --ro-bind / "$t/root-bind" --ro-bind / "$nl_bind")
+if "${bwrap_cmd[@]}" bash -c '[[ $1 -ef / && $2 -ef / ]]' _ "$t/root-bind" "$nl_bind" 2>/dev/null; then
+  wrap=("${bwrap_cmd[@]}")
+elif unshare --user --map-root-user --mount \
+     bash -c 'mount --bind / "$1" && mount --bind / "$2" && [[ $1 -ef / && $2 -ef / ]]' _ "$t/root-bind" "$nl_bind" 2>/dev/null; then
+  wrap=(unshare --user --map-root-user --mount bash -c 'mount --bind / "$1" && mount --bind / "$2" && shift 2 && exec "$@"' _ "$t/root-bind" "$nl_bind")
+fi
+if ((${#wrap[@]})); then
+  for root in "$t/root-bind" "$nl_bind"; do
+    name="-o ${root#"$t/"}" name=${name//$'\n'/\\n}
+    rm -rf "$t/work-root"
+    if "${wrap[@]}" "$EVF" -w "$t/work-root" -o "$root" "$t/junk.img" > "$t/log" 2>&1; then
+      fail "$name (bind mount of /): refused"
+    elif ! grep -qF -- "-o resolves to /" "$t/log" || [[ -e $t/work-root ]]; then
+      cat "$t/log"; fail "$name (bind mount of /): refused before anything is written"
+    else
+      pass "$name (bind mount of /): refused before anything is written"
+    fi
+  done
+else
+  echo "ok - # skip: no user+mount namespace for bind-mount of / check"
+fi
+o=$t/new-nl$'\n'
+if run "$t/v1" "$t/erofs.img" -o "$o" && [[ -s $o/vendor-firmware.sha256 && ! -e $t/new-nl ]]; then
+  pass "-o new-nl\\n: accepted byte-for-byte"
+else
+  cat "$t/log"; fail "-o new-nl\\n: accepted byte-for-byte"
+fi
+if (cd "$t" && run "$t/v1" "$t/ext4.img" -o -x) && [[ -s $t/-x/vendor-firmware.sha256 ]]; then
+  pass "-o -x (dash-prefixed): accepted"
+else
+  cat "$t/log"; fail "-o -x (dash-prefixed): accepted"
+fi
+ln -s "$EVF" "$t/evf-link"
+rm -rf "$t/work-root"
+if "$t/evf-link" -w "$t/work-root" -o / "$t/junk.img" > "$t/log" 2>&1 ||
+   ! grep -qF -- "-o resolves to /" "$t/log" || [[ -e $t/work-root ]]; then
+  cat "$t/log"; fail "symlinked tool: -o / refused before anything is written"
+else
+  pass "symlinked tool: -o / refused before anything is written"
+fi
+if (EVF=$t/evf-link; run "$t/v1" "$t/ext4.img" -o "$t/sym-out") && [[ -s $t/sym-out/vendor-firmware.sha256 ]]; then
+  pass "symlinked tool: gets past the -o check"
+else
+  cat "$t/log"; fail "symlinked tool: gets past the -o check"
+fi
 
 # A move that fails while publishing (the registry's parent not writable)
 # puts back what was already replaced: OUT is left as it was

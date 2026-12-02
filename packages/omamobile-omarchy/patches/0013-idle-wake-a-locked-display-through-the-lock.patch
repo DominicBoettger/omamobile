@@ -20,7 +20,7 @@ diff --git i/shell/plugins/services/idle/Service.qml w/shell/plugins/services/id
 -    if (root.idledThisCycle) runProcess(wakeProcess, "wake", "omarchy-system-wake")
 +    // A locked display is lit through the lock, which re-arms its blank timer;
 +    // lit here alone, it stayed on behind the lock until the next unlock.
-+    if (root.idledThisCycle) runProcess(wakeProcess, "wake", "[[ $(omarchy-shell lock wake 2>/dev/null) == ok ]] || omarchy-system-wake")
++    if (root.idledThisCycle) runProcess(wakeProcess, "wake", "if command -v omamobile-keys >/dev/null 2>&1 && [[ " + root.screensaverWindowCount + " -eq 0 ]]; then exit 0; fi; [[ $(omarchy-shell lock wake 2>/dev/null) == ok ]] || omarchy-system-wake")
  
      root.idledThisCycle = false
      root.screensaverStartedThisCycle = false

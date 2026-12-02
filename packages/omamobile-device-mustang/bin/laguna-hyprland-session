@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+set -e
+
+export XDG_RUNTIME_DIR=/run/user/0
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus
+export LIBSEAT_BACKEND=seatd
+export SEATD_SOCK=/run/seatd.sock
+export HOME=/root USER=root TERM=xterm-256color OMARCHY_PATH=/usr/share/omarchy
+: "${MESA_SHADER_CACHE_MAX_SIZE:=4G}"
+export MESA_SHADER_CACHE_MAX_SIZE
+
+install -d -m 0700 "$XDG_RUNTIME_DIR"
+bus_socket=$XDG_RUNTIME_DIR/bus
+# In /proc/net/unix, 00010000 is the accept flag and 0001 is SOCK_STREAM.
+if ! awk -v path="$bus_socket" '$4 == "00010000" && $5 == "0001" && $8 == path { listening = 1; exit } END { exit !listening }' /proc/net/unix; then
+    /usr/sbin/dbus-daemon --session --fork --address="$DBUS_SESSION_BUS_ADDRESS"
+fi
+
+for ((attempt = 0; attempt < 50; attempt++)); do
+    [[ -S $SEATD_SOCK ]] && break
+    sleep 0.1
+done
+if [[ ! -S $SEATD_SOCK ]]; then
+    printf '%s\n' 'laguna-hyprland-session: seatd socket did not appear within five seconds' >&2
+    exit 1
+fi
+
+shopt -s nullglob
+kms_card=
+for card in /dev/dri/card*; do
+    [[ -c $card ]] || continue
+    connectors=(/sys/class/drm/"${card##*/}"-*/status)
+    if ((${#connectors[@]})); then
+        kms_card=$card
+        break
+    fi
+done
+if [[ -z $kms_card ]]; then
+    printf '%s\n' 'laguna-hyprland-session: no KMS card with connectors found' >&2
+    exit 1
+fi
+export AQ_DRM_DEVICES="$kms_card" AQ_NO_AUX_RENDERER=1
+
+HAS_RENDER=0
+for render_node in /dev/dri/renderD*; do
+    [[ -c $render_node ]] || continue
+    drv=$(basename "$(readlink -f "/sys/class/drm/${render_node##*/}/device/driver")" 2>/dev/null || true)
+    if [[ -n $drv && -e "/usr/lib/dri/${drv}_dri.so" ]]; then
+        HAS_RENDER=1
+        break
+    fi
+done
+if (( ! HAS_RENDER )); then
+    export EGL_PLATFORM=gbm GALLIUM_DRIVER=llvmpipe GBM_ALWAYS_SOFTWARE=1
+    export LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+    export QT_QUICK_BACKEND=software QT_QPA_PLATFORM=wayland
+fi
+
+exec /usr/bin/Hyprland --i-am-really-stupid --config /root/.config/hypr/hyprland.lua
