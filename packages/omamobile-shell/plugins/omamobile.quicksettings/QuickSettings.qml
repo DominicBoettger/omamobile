@@ -54,6 +54,53 @@ Item {
   property bool opened: false
   readonly property string pluginId: (manifest && manifest.id) || "omamobile.quicksettings"
 
+  // Read shared Silicon Vitals service via IPC on open without duplicating
+  // sysfs pollers or crossing Omarchy's plugin service sandbox.
+  property var vitalsData: null
+  readonly property bool vitalsReady: !!(vitalsData && vitalsData.thermals
+    && vitalsData.thermals.socC !== null && vitalsData.thermals.socC !== undefined)
+  readonly property bool vitalsHot: !!(vitalsData && vitalsData.thermals
+    && vitalsData.thermals.status === "hot")
+  readonly property bool vitalsAi: !!(vitalsData
+    && (vitalsData.modelsState === "running" || vitalsData.modelsState === "activating"))
+  readonly property string vitalsLabel: {
+    if (!vitalsReady) return ""
+    var unit = vitalsData.temperatureUnit === "F" ? "F" : "C"
+    var temp = Math.round(unit === "F"
+      ? vitalsData.thermals.socC * 9 / 5 + 32
+      : vitalsData.thermals.socC) + "°" + unit
+    if (vitalsAi) return temp + " · AI"
+    var hz = Number(vitalsData.gpuCurHz || 0)
+    if (hz > 0) {
+      var mhz = hz >= 1000000 ? Math.round(hz / 1000000) + "MHz"
+        : Math.round(hz / 1000) + "MHz"
+      return temp + " · " + mhz
+    }
+    if (vitalsData.acceleratorKind) return temp + " · " + String(vitalsData.acceleratorKind).toUpperCase()
+    return temp
+  }
+
+  function refreshVitals() {
+    if (!vitalsProc.running) vitalsProc.running = true
+  }
+
+  Process {
+    id: vitalsProc
+    command: ["sh", "-c", "LC_ALL=C.UTF-8 LANG=C.UTF-8 exec qs -p \"$1\" ipc call freesilicon.silicon-vitals.service status 2>/dev/null", "sh", Quickshell.shellDir]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        try {
+          var raw = String(text || "")
+          var idx = raw.indexOf("{")
+          if (idx < 0) return
+          var parsed = JSON.parse(raw.slice(idx))
+          if (parsed && parsed.thermals) root.vitalsData = parsed
+        } catch (e) {}
+      }
+    }
+  }
+
   // ---------------------------------------------------------------- lifecycle
 
   // A payload of {"page": "wifi"} or {"page": "bluetooth"} opens that panel
@@ -73,6 +120,7 @@ Item {
     expanded = payload.expanded === true
     if (payload.page === "edit") startEditing()
     opened = true
+    refreshVitals()
     scheduleOpenRefresh()
   }
 
@@ -1602,6 +1650,39 @@ Item {
                 color: Qt.darker(root.foreground, 1.4)
                 font.family: Style.font.family
                 font.pixelSize: Style.font.body
+              }
+            }
+
+            BorderSurface {
+              id: vitalsPill
+              visible: root.vitalsReady
+              anchors.right: headerBattery.visible ? headerBattery.left : settingsButton.left
+              anchors.rightMargin: Style.spacing.md
+              anchors.verticalCenter: parent.verticalCenter
+              implicitWidth: vitalsPillText.implicitWidth + Style.space(16)
+              implicitHeight: vitalsPillText.implicitHeight + Style.space(8)
+              radius: Style.cornerRadius
+              color: Util.alpha(Commons.Color.popups.background, 0.65)
+              borderSpec: Border.controlSpec("normal", root.foreground,
+                root.vitalsHot ? Commons.Color.urgent : Commons.Color.accent)
+
+              Text {
+                id: vitalsPillText
+                anchors.centerIn: parent
+                textFormat: Text.PlainText
+                text: root.vitalsLabel
+                color: root.vitalsHot ? Commons.Color.urgent
+                  : (root.vitalsAi ? Commons.Color.accent : root.foreground)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
+
+              TapHandler {
+                onTapped: {
+                  Quickshell.execDetached(["sh", "-c", "LC_ALL=C.UTF-8 LANG=C.UTF-8 qs -p \"$1\" ipc call freesilicon.silicon-vitals.service refresh >/dev/null 2>&1", "sh", Quickshell.shellDir])
+                  root.refreshVitals()
+                }
               }
             }
 

@@ -738,6 +738,31 @@ Item {
                               Math.max(1, Style.space(2)))
       radius: Style.cornerRadius
 
+      // Speech-active-only top accent halo: runs strictly while listening,
+      // consuming zero idle GPU/compositor redraws when idle.
+      Rectangle {
+        id: activeSpeechGlow
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: Math.max(1, Style.space(2))
+        height: Style.space(4)
+        radius: Math.max(0, barCard.radius - 1)
+        visible: root.listening
+        gradient: Gradient {
+          orientation: Gradient.Horizontal
+          GradientStop { position: 0.0; color: "transparent" }
+          GradientStop { position: 0.5; color: root.recording }
+          GradientStop { position: 1.0; color: "transparent" }
+        }
+        SequentialAnimation on opacity {
+          running: root.listening
+          loops: Animation.Infinite
+          NumberAnimation { from: 0.35; to: 0.95; duration: 650; easing.type: Easing.InOutSine }
+          NumberAnimation { from: 0.95; to: 0.35; duration: 650; easing.type: Easing.InOutSine }
+        }
+      }
+
       Column {
         id: barColumn
         anchors.left: parent.left

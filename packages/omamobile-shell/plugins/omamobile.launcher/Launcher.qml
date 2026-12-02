@@ -472,8 +472,9 @@ Item {
           anchors.margins: Style.spacing.xxl
           placeholder: (root.hasAgent ? "Search apps or ask " + root.agentName + "…" : "Search apps…")
           onTapped: root.expand()
-          // Hold: the voice bar, as a hold on the pill over an app.
+          // Hold, or tap the thumb-zone mic pill: open the voice bar.
           onHeld: root.voiceHold()
+          onVoiceTapped: root.voiceHold()
         }
       }
     }
@@ -1143,6 +1144,7 @@ Item {
     property string placeholder: ""
     signal tapped()
     signal held()
+    signal voiceTapped()
 
     radius: Style.cornerRadius
     color: pillTouch.pressed ? Style.pressedFillFor(root.foreground, Commons.Color.accent) : Style.normalFill
@@ -1163,8 +1165,8 @@ Item {
     Text {
       anchors.left: pillIcon.right
       anchors.leftMargin: Style.spacing.xl
-      anchors.right: parent.right
-      anchors.rightMargin: Style.spacing.controlPaddingX
+      anchors.right: voiceBtn.left
+      anchors.rightMargin: Style.spacing.md
       anchors.verticalCenter: parent.verticalCenter
       textFormat: Text.PlainText
       text: pill.placeholder
@@ -1172,6 +1174,38 @@ Item {
       font.family: Style.font.family
       font.pixelSize: Style.font.title
       elide: Text.ElideRight
+    }
+
+    // Pre-warmed thumb-zone voice mic pill: tap to start Earwig/Voxtype
+    // dictation cleanly without competing with swipe-up Recents drag.
+    Rectangle {
+      id: voiceBtn
+      objectName: "voiceButton"
+      anchors.right: parent.right
+      anchors.rightMargin: Style.spacing.md + pill.borderRight
+      anchors.verticalCenter: parent.verticalCenter
+      width: Math.max(44, Style.space(44))
+      height: Math.min(parent.height - Style.spacing.xs * 2, Math.max(44, Style.space(44)))
+      radius: Style.cornerRadius
+      color: voiceTap.pressed
+        ? Util.alpha(Commons.Color.accent, 0.28)
+        : Util.alpha(root.foreground, 0.08)
+      border.width: 1
+      border.color: Util.alpha(Commons.Color.accent, voiceTap.pressed ? 0.85 : 0.35)
+
+      Text {
+        anchors.centerIn: parent
+        textFormat: Text.PlainText
+        text: "󰍬"
+        color: voiceTap.pressed ? Commons.Color.accent : root.foreground
+        font.family: Style.font.family
+        font.pixelSize: Style.font.iconLarge
+      }
+
+      TapHandler {
+        id: voiceTap
+        onTapped: pill.voiceTapped()
+      }
     }
 
     // A TapHandler, not a MouseArea: it lets go once the touch turns into a
