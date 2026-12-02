@@ -640,6 +640,10 @@ class Service:
                 # out. Released through its record before a new one.
                 print('Internet bearer listed without its setup; releasing it first', flush=True)
                 data_call.deactivate(self.client, cid)
+                # The list as the release left it: the network can end the
+                # IMS bearer together with this one (#1170), and the check
+                # below must see that, not the list from before.
+                items = data_call.entries(self.client.request(0x0602, timeout=10))
             else:
                 state_path.unlink(missing_ok=True)
                 response_path.unlink(missing_ok=True)
