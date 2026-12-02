@@ -582,7 +582,13 @@ Item {
         var ev = VoiceModel.parseEarwigEvent(line)
         if (!ev) return
         if (ev.kind === "state") root.handleVox(ev.state)
-        else if (ev.kind === "text") {
+        else if (ev.kind === "level" && root.listening) {
+          var now = Date.now()
+          if (now - root.lastLevelAt >= 50) {
+            root.lastLevelAt = now
+            root.levels = VoiceModel.pushNormalizedLevel(root.levels, ev.level)
+          }
+        } else if (ev.kind === "text") {
           root.earwigTranscript = ev.text
           root.earwigAlreadyInserted = ev.inserted
         } else if (ev.kind === "empty") {

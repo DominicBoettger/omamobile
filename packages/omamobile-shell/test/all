@@ -1376,15 +1376,20 @@ tmp=$(mktemp -d); trap 'rm -rf -- "$tmp" "$fixture"' EXIT
 ./install "$tmp/root"
 [[ -x $tmp/root/usr/bin/omamobile-setup-user && -f $tmp/root/usr/share/omamobile/shell/profile/shell.json ]] \
   || fail "install stages the setup script and the profile"
-[[ -f $tmp/root/usr/share/applications/omamobile-agent.desktop ]] || fail "install stages the AI Agent shortcut"
+[[ -f $tmp/root/usr/share/applications/omamobile-agent.desktop ]] &&
+  grep -c '^Icon=omamobile-agent$' "$tmp/root/usr/share/applications/omamobile-agent.desktop" >/dev/null &&
+  [[ -f $tmp/root/usr/share/icons/hicolor/scalable/apps/omamobile-agent.svg ]] ||
+  fail "install stages the AI Agent shortcut and icon"
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$tmp/root/usr/share/applications/omamobile-agent.desktop" || fail "AI Agent desktop entry validates"
 fi
 # The app drawer's Updates entry opens the update sheet (omamobile.update)
 u=$tmp/root/usr/share/applications/omamobile-update.desktop
 [[ -f $u ]] && grep -c '^Exec=omarchy-shell shell summon omamobile.update "{}"$' "$u" >/dev/null &&
-  grep -c '^Icon=software-updater$' "$u" >/dev/null && [[ -f plugins/omamobile.update/manifest.json ]] ||
-  fail "install stages the Updates entry, which opens the update sheet"
+  grep -c '^Icon=omamobile-update$' "$u" >/dev/null &&
+  [[ -f $tmp/root/usr/share/icons/hicolor/scalable/apps/omamobile-update.svg ]] &&
+  [[ -f plugins/omamobile.update/manifest.json ]] ||
+  fail "install stages the Updates entry, icon, and update sheet"
 if command -v desktop-file-validate >/dev/null; then
   desktop-file-validate "$u" || fail "Updates desktop entry validates"
 fi

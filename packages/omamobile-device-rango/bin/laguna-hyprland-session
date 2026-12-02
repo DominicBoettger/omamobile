@@ -6,6 +6,10 @@ export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus
 export LIBSEAT_BACKEND=seatd
 export SEATD_SOCK=/run/seatd.sock
 export HOME=/root USER=root TERM=xterm-256color OMARCHY_PATH=/usr/share/omarchy
+if [[ -r /usr/share/omarchy/default/bash/env-bootstrap ]]; then
+  # shellcheck source=/dev/null
+  . /usr/share/omarchy/default/bash/env-bootstrap
+fi
 : "${MESA_SHADER_CACHE_MAX_SIZE:=4G}"
 export MESA_SHADER_CACHE_MAX_SIZE
 : "${OMAMOBILE_POWER_KEY_ANDROID:=1}"
