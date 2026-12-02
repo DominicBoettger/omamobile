@@ -586,7 +586,7 @@ Item {
           var now = Date.now()
           if (now - root.lastLevelAt >= 50) {
             root.lastLevelAt = now
-            root.levels = VoiceModel.pushLevel(root.levels, ev.rms)
+            root.levels = VoiceModel.pushNormalizedLevel(root.levels, ev.level)
           }
         } else if (ev.kind === "text") {
           root.earwigTranscript = ev.text

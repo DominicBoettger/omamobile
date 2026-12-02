@@ -10,18 +10,13 @@ install -d \
   "$destination/usr/bin" \
   "$destination/usr/local/bin" \
   "$destination/usr/lib/udev/rules.d" \
-  "$destination/etc/profile.d" \
   "$destination/etc/modules-load.d" \
   "$destination/usr/lib/environment.d" \
   "$destination/usr/lib/systemd/system/multi-user.target.wants"
 
 install -m755 bin/omamobile-wlan-mac "$destination/usr/bin/omamobile-wlan-mac"
-install -m755 bin/omamobile-setup-pixel10-extras "$destination/usr/local/bin/omamobile-setup-pixel10-extras"
-install -m755 bin/omarchy-models "$destination/usr/local/bin/omarchy-models"
 install -m755 bin/laguna-hyprland-session "$destination/usr/local/bin/laguna-hyprland-session"
 install -m644 vendor/udev/rules.d/80-omamobile-wlan-mac.rules "$destination/usr/lib/udev/rules.d/80-omamobile-wlan-mac.rules"
-install -m644 vendor/profile.d/omarchy-mise.sh "$destination/etc/profile.d/omarchy-mise.sh"
-install -m644 vendor/environment.d/45-omarchy-mise.conf "$destination/usr/lib/environment.d/45-omarchy-mise.conf"
 install -m644 vendor/environment.d/50-laguna-mesa-cache.conf "$destination/usr/lib/environment.d/50-laguna-mesa-cache.conf"
 install -m644 vendor/modules-load.d/laguna-mustang.conf "$destination/etc/modules-load.d/laguna-mustang.conf"
 install -m644 vendor/systemd/system/laguna-hyprland.service "$destination/usr/lib/systemd/system/laguna-hyprland.service"

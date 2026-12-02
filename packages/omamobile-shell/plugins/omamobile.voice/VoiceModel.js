@@ -76,7 +76,7 @@ function parseEarwigEvent(line) {
     return { kind: "state", state: s === "finalizing" ? "transcribing" : s }
   }
   if (o.event === "level" && typeof o.level === "number" && isFinite(o.level)) {
-    return { kind: "level", rms: o.level }
+    return { kind: "level", level: o.level }
   }
   if (o.event === "inserted" || o.event === "insert-failed") {
     return { kind: "text", text: String(o.text || ""), inserted: o.event === "inserted" }
@@ -344,14 +344,27 @@ function modelShort(id) {
 
 // The level meter: the last LEVEL_BARS loudness values (0..1), oldest
 // first, as a new array (QML sees a change only on reassignment). rms from
-// voxtype-audio-bridge is small for speech (0.02-0.3): a square root
-// spreads it over the bar's height.
-function pushLevel(levels, rms) {
+// voxtype-audio-bridge is linear speech amplitude (0.02-0.3): a square root
+// spreads it over the bar's height. Earwig emits already-normalized 0..1
+// levels mapped across -60..0 dBFS, so those append directly without gain.
+function clamp01(value) {
+  var n = Number(value)
+  return isFinite(n) ? Math.max(0, Math.min(1, n)) : 0
+}
+
+function appendLevel(levels, value) {
   var next = (levels || []).slice()
-  var v = Math.sqrt(Math.max(0, Math.min(1, Number(rms) || 0)))
-  next.push(Math.min(1, v * 1.6))
+  next.push(clamp01(value))
   while (next.length > LEVEL_BARS) next.shift()
   return next
+}
+
+function pushLevel(levels, rms) {
+  return appendLevel(levels, Math.sqrt(clamp01(rms)) * 1.6)
+}
+
+function pushNormalizedLevel(levels, level) {
+  return appendLevel(levels, level)
 }
 
 // The meter's LEVEL_BARS bars from the levels so far, newest at the right:
@@ -570,7 +583,8 @@ if (typeof module !== "undefined") {
     destinations: destinations, destinationLabel: destinationLabel, destinationNote: destinationNote,
     doneVerb: doneVerb, destinationHint: destinationHint, deliveryArgv: deliveryArgv, afterRead: afterRead,
     permissionText: permissionText, clock: clock, elapsedText: elapsedText, statusText: statusText,
-    modelShort: modelShort, pushLevel: pushLevel, meterBars: meterBars, parseLevel: parseLevel,
+    modelShort: modelShort, pushLevel: pushLevel, pushNormalizedLevel: pushNormalizedLevel,
+    meterBars: meterBars, parseLevel: parseLevel,
     themeWarning: themeWarning, SETTINGS_VERSION: SETTINGS_VERSION, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     SETTING_KEYS: SETTING_KEYS, defaultSettings: defaultSettings, parseSettings: parseSettings,
     withSetting: withSetting, serializeSettings: serializeSettings, MODELS: MODELS, modelFile: modelFile,
