@@ -4,15 +4,17 @@ set -euo pipefail
 
 pkg_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 script=$pkg_dir/bin/laguna-hyprland-session
+chromium_wrap=$pkg_dir/bin/chromium
 
 bash -n "$script"
+bash -n "$chromium_wrap"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 mkdir -p "$tmp/dev/dri" "$tmp/sys/class/drm/card0-DSI-1" \
   "$tmp/sys/class/drm/renderD128/device" "$tmp/drivers/powervr" \
-  "$tmp/usr/lib/dri" "$tmp/icd"
+  "$tmp/usr/lib/dri" "$tmp/icd" "$tmp/fakebin" "$tmp/home/.config" "$tmp/stage"
 : > "$tmp/dev/dri/card0"
 : > "$tmp/dev/dri/renderD128"
 : > "$tmp/sys/class/drm/card0-DSI-1/status"
@@ -27,11 +29,25 @@ cat > "$tmp/icd/missing-lib.json" <<EOF
 {"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/does-not-exist.so","api_version":"1.4.368"}}
 EOF
 
+cat > "$tmp/fakebin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FAKE_SYSTEMCTL_LOG"
+EOF
+chmod +x "$tmp/fakebin/systemctl"
+
+cat > "$tmp/fakebin/chromium" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@"
+EOF
+chmod +x "$tmp/fakebin/chromium"
+
 sed -n '/^shopt -s nullglob/,$p' "$script" > "$tmp/probe.sh"
 
 run_probe() {
-  local mode=$1 icd=$2
-  env -i PATH="$PATH" \
+  local mode=$1 icd=$2 log=$3
+  : > "$log"
+  env -i PATH="$tmp/fakebin:$PATH" \
+    FAKE_SYSTEMCTL_LOG="$log" \
     LAGUNA_SESSION_DRY_RUN=1 \
     LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
     LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
@@ -49,8 +65,9 @@ assert_absent() {
   fi
 }
 
-# 1. Auto selects PowerVR Volcanic + Zink when ICD and library exist
-out=$(run_probe auto "$tmp/icd/good.json" 2>"$tmp/err1")
+# 1. Auto selects PowerVR Volcanic + Zink when ICD and library exist, and clears
+# stale software-mode env from systemd --user.
+out=$(run_probe auto "$tmp/icd/good.json" "$tmp/sc1.log" 2>"$tmp/err1")
 grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
 grep -qx 'GALLIUM_DRIVER=zink' <<< "$out"
 grep -qx 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1' <<< "$out"
@@ -62,21 +79,72 @@ assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$out"
 assert_absent '^QT_QUICK_BACKEND=' "$out"
 assert_absent '^AQ_NO_AUX_RENDERER=' "$out"
 grep -q 'render_mode=pvr-volcanic' "$tmp/err1"
+grep -qx -- '--user unset-environment AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND' "$tmp/sc1.log"
 
-# 2. Missing ICD library falls back safely to llvmpipe
-out=$(run_probe auto "$tmp/icd/missing-lib.json" 2>"$tmp/err2")
+# 2. Missing ICD library falls back safely to llvmpipe and clears stale PVR env.
+out=$(run_probe auto "$tmp/icd/missing-lib.json" "$tmp/sc2.log" 2>"$tmp/err2")
 grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
 grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$out"
 grep -qx 'LIBGL_ALWAYS_SOFTWARE=1' <<< "$out"
 grep -qx 'MESA_LOADER_DRIVER_OVERRIDE=kms_swrast' <<< "$out"
 grep -qx 'QT_QUICK_BACKEND=software' <<< "$out"
 grep -qx 'AQ_NO_AUX_RENDERER=1' <<< "$out"
+assert_absent '^VK_DRIVER_FILES=' "$out"
+assert_absent '^VK_ICD_FILENAMES=' "$out"
+assert_absent '^PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=' "$out"
 grep -q 'render_mode=llvmpipe' "$tmp/err2"
+grep -qx -- '--user unset-environment PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD' "$tmp/sc2.log"
 
-# 3. Explicit LAGUNA_RENDER_MODE=llvmpipe forces software fallback even with valid ICD
-out=$(run_probe llvmpipe "$tmp/icd/good.json" 2>"$tmp/err3")
+# 3. Explicit LAGUNA_RENDER_MODE=llvmpipe forces software fallback even with valid ICD.
+out=$(run_probe llvmpipe "$tmp/icd/good.json" "$tmp/sc3.log" 2>"$tmp/err3")
 grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
 grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$out"
 grep -q 'render_mode=llvmpipe' "$tmp/err3"
 
-echo "ok - omamobile-device-mustang laguna-hyprland-session"
+# 4. Chromium wrapper injects PowerVR Volcanic ANGLE-GLES Wayland flags only in pvr-volcanic.
+cout=$(env -i PATH="$PATH" HOME="$tmp/home" LAGUNA_RENDER_MODE=pvr-volcanic \
+  LAGUNA_CHROMIUM_BIN="$tmp/fakebin/chromium" "$chromium_wrap" https://example.com)
+grep -qx -- '--use-gl=angle' <<< "$cout"
+grep -qx -- '--use-angle=gles' <<< "$cout"
+grep -qx -- '--disable-features=Vulkan,UseSkiaGraphite' <<< "$cout"
+grep -qx -- '--disable-gpu-rasterization' <<< "$cout"
+grep -qx -- '--ignore-gpu-blocklist' <<< "$cout"
+grep -qx -- 'https://example.com' <<< "$cout"
+
+# 5. Chromium wrapper passes through untouched on llvmpipe or unset render mode.
+cout=$(env -i PATH="$PATH" HOME="$tmp/home" LAGUNA_RENDER_MODE=llvmpipe \
+  LAGUNA_CHROMIUM_BIN="$tmp/fakebin/chromium" "$chromium_wrap" --incognito https://example.com)
+[[ $cout == $'--incognito\nhttps://example.com' ]]
+
+cout=$(env -i PATH="$PATH" HOME="$tmp/home" \
+  LAGUNA_CHROMIUM_BIN="$tmp/fakebin/chromium" "$chromium_wrap" https://example.com)
+[[ $cout == 'https://example.com' ]]
+
+# 6. Chromium wrapper respects explicit CLI, user multi-flag lines, and system flags overrides.
+printf '%s\n' '# comment' '--incognito --use-angle=swiftshader' '--disable-features=CustomFeature' > "$tmp/home/.config/chromium-flags.conf"
+printf '%s\n' '--ignore-gpu-blocklist' > "$tmp/sys-chromium-flags.conf"
+cout=$(env -i PATH="$PATH" HOME="$tmp/home" LAGUNA_RENDER_MODE=pvr-volcanic \
+  LAGUNA_SYSTEM_CHROMIUM_FLAGS="$tmp/sys-chromium-flags.conf" \
+  LAGUNA_CHROMIUM_BIN="$tmp/fakebin/chromium" "$chromium_wrap" --enable-gpu-rasterization https://example.com)
+assert_absent '^--use-gl=angle$' "$cout"
+assert_absent '^--use-angle=gles$' "$cout"
+assert_absent '^--disable-features=Vulkan,UseSkiaGraphite$' "$cout"
+assert_absent '^--disable-gpu-rasterization$' "$cout"
+assert_absent '^--ignore-gpu-blocklist$' "$cout"
+grep -qx -- '--enable-gpu-rasterization' <<< "$cout"
+
+# 7. native-dri clears both software and PowerVR overrides from process and systemd --user.
+: > "$tmp/usr/lib/dri/powervr_dri.so"
+out=$(run_probe auto "$tmp/icd/good.json" "$tmp/sc4.log" 2>"$tmp/err4")
+rm -f "$tmp/usr/lib/dri/powervr_dri.so"
+grep -qx 'LAGUNA_RENDER_MODE=native-dri' <<< "$out"
+assert_absent '^GALLIUM_DRIVER=' "$out"
+assert_absent '^VK_DRIVER_FILES=' "$out"
+grep -qx -- '--user unset-environment AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD' "$tmp/sc4.log"
+
+# 8. Package install script stages the Chromium wrapper cleanly.
+"$pkg_dir/install" "$tmp/stage"
+[[ -x "$tmp/stage/usr/local/bin/chromium" ]]
+[[ -x "$tmp/stage/usr/local/bin/laguna-hyprland-session" ]]
+
+echo "ok - omamobile-device-mustang laguna-hyprland-session and chromium wrapper"

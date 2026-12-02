@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# PowerVR Volcanic Wayland/Zink Chromium wrapper for omamobile-device-mustang.
+# Passes hardware-accelerated ANGLE GLES flags only when LAGUNA_RENDER_MODE is
+# pvr-volcanic; otherwise passes through transparently to /usr/bin/chromium.
+set -euo pipefail
+
+chromium_bin=${LAGUNA_CHROMIUM_BIN:-/usr/bin/chromium}
+
+if [[ ${LAGUNA_RENDER_MODE:-} != pvr-volcanic ]]; then
+    exec "$chromium_bin" "$@"
+fi
+
+system_flags_file=${LAGUNA_SYSTEM_CHROMIUM_FLAGS:-/etc/chromium-flags.conf}
+user_flags_file=${XDG_CONFIG_HOME:-$HOME/.config}/chromium-flags.conf
+existing_flags=()
+
+load_flags_file() {
+    local file=$1 line token
+    local -a tokens=()
+    [[ -r $file ]] || return 0
+    while IFS= read -r line || [[ -n $line ]]; do
+        line=${line#"${line%%[![:space:]]*}"}
+        line=${line%"${line##*[![:space:]]}"}
+        [[ -z $line || $line == \#* ]] && continue
+        # Split whitespace-separated tokens without pathname expansion, matching
+        # Arch chromium-launcher flag files while respecting quoted tokens.
+        if command -v python3 >/dev/null 2>&1; then
+            while IFS= read -r token; do
+                [[ -n $token ]] && existing_flags+=("$token")
+            done < <(python3 -c 'import shlex, sys
+try:
+    toks = shlex.split(sys.argv[1], comments=True)
+except ValueError:
+    toks = sys.argv[1].split()
+for t in toks:
+    print(t)' "$line")
+        else
+            set -f
+            # shellcheck disable=SC2206
+            tokens=($line)
+            set +f
+            for token in "${tokens[@]}"; do
+                if [[ ($token == \'*\' || $token == \"*\") && ${#token} -ge 2 ]]; then
+                    token=${token:1:${#token}-2}
+                fi
+                existing_flags+=("$token")
+            done
+        fi
+    done < "$file"
+}
+
+load_flags_file "$system_flags_file"
+load_flags_file "$user_flags_file"
+
+has_flag_prefix() {
+    local prefix=$1 arg
+    shift
+    for arg in ${existing_flags[@]+"${existing_flags[@]}"} "$@"; do
+        case "$arg" in
+            "$prefix"|"$prefix"=*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+extra_flags=()
+if ! has_flag_prefix --use-gl "$@" && ! has_flag_prefix --use-angle "$@"; then
+    extra_flags+=(--use-gl=angle --use-angle=gles)
+fi
+if ! has_flag_prefix --disable-features "$@"; then
+    extra_flags+=("--disable-features=Vulkan,UseSkiaGraphite")
+fi
+if ! has_flag_prefix --enable-gpu-rasterization "$@" && ! has_flag_prefix --disable-gpu-rasterization "$@"; then
+    extra_flags+=(--disable-gpu-rasterization)
+fi
+if ! has_flag_prefix --ignore-gpu-blocklist "$@"; then
+    extra_flags+=(--ignore-gpu-blocklist)
+fi
+
+exec "$chromium_bin" ${extra_flags[@]+"${extra_flags[@]}"} "$@"
