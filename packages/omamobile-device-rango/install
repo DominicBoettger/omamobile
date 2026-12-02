@@ -11,6 +11,7 @@ install -d \
   "$destination/usr/share/omamobile/hypr" \
   "$destination/etc/modules-load.d" \
   "$destination/usr/lib/environment.d" \
+  "$destination/usr/lib/systemd/system/earwig.service.d" \
   "$destination/usr/lib/systemd/system/multi-user.target.wants"
 
 install -m755 bin/laguna-hyprland-session "$destination/usr/local/bin/laguna-hyprland-session"
@@ -22,5 +23,6 @@ install -m644 vendor/hypr/rango-monitors.lua "$destination/usr/share/omamobile/h
 install -m644 vendor/modules-load.d/laguna-rango.conf "$destination/etc/modules-load.d/laguna-rango.conf"
 install -m644 vendor/systemd/system/laguna-hyprland.service "$destination/usr/lib/systemd/system/laguna-hyprland.service"
 install -m644 vendor/systemd/system/powervr-bind.service "$destination/usr/lib/systemd/system/powervr-bind.service"
+install -m644 vendor/systemd/system/earwig.service.d/10-rango-tuning.conf "$destination/usr/lib/systemd/system/earwig.service.d/10-rango-tuning.conf"
 ln -sfn ../laguna-hyprland.service "$destination/usr/lib/systemd/system/multi-user.target.wants/laguna-hyprland.service"
 ln -sfn ../powervr-bind.service "$destination/usr/lib/systemd/system/multi-user.target.wants/powervr-bind.service"
