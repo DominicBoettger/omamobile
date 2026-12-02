@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+
+pkg_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+script=$pkg_dir/bin/laguna-hyprland-session
+
+bash -n "$script"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+mkdir -p "$tmp/dev/dri" "$tmp/sys/class/drm/card0-DSI-1" \
+  "$tmp/sys/class/drm/renderD128/device" "$tmp/drivers/powervr" \
+  "$tmp/usr/lib/dri" "$tmp/icd"
+: > "$tmp/dev/dri/card0"
+: > "$tmp/dev/dri/renderD128"
+: > "$tmp/sys/class/drm/card0-DSI-1/status"
+ln -s "$tmp/drivers/powervr" "$tmp/sys/class/drm/renderD128/device/driver"
+: > "$tmp/usr/lib/dri/zink_dri.so"
+: > "$tmp/icd/libvulkan_powervr_mesa.so"
+
+cat > "$tmp/icd/good.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/missing-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/does-not-exist.so","api_version":"1.4.368"}}
+EOF
+
+sed -n '/^shopt -s nullglob/,$p' "$script" > "$tmp/probe.sh"
+
+run_probe() {
+  local mode=$1 icd=$2
+  env -i PATH="$PATH" \
+    LAGUNA_SESSION_DRY_RUN=1 \
+    LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+    LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+    LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+    LAGUNA_RENDER_MODE="$mode" \
+    LAGUNA_PVR_ICD="$icd" \
+    bash -e "$tmp/probe.sh"
+}
+
+assert_absent() {
+  local pat=$1 hay=$2
+  if grep -q "$pat" <<< "$hay"; then
+    printf 'unexpected match for %s\n' "$pat" >&2
+    exit 1
+  fi
+}
+
+# 1. Auto selects PowerVR Volcanic + Zink when ICD and library exist
+out=$(run_probe auto "$tmp/icd/good.json" 2>"$tmp/err1")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$out"
+grep -qx 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1' <<< "$out"
+grep -qx "VK_DRIVER_FILES=$tmp/icd/good.json" <<< "$out"
+grep -qx "VK_ICD_FILENAMES=$tmp/icd/good.json" <<< "$out"
+grep -qx "AQ_DRM_DEVICES=$tmp/dev/dri/card0" <<< "$out"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$out"
+assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$out"
+assert_absent '^QT_QUICK_BACKEND=' "$out"
+assert_absent '^AQ_NO_AUX_RENDERER=' "$out"
+grep -q 'render_mode=pvr-volcanic' "$tmp/err1"
+
+# 2. Missing ICD library falls back safely to llvmpipe
+out=$(run_probe auto "$tmp/icd/missing-lib.json" 2>"$tmp/err2")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$out"
+grep -qx 'LIBGL_ALWAYS_SOFTWARE=1' <<< "$out"
+grep -qx 'MESA_LOADER_DRIVER_OVERRIDE=kms_swrast' <<< "$out"
+grep -qx 'QT_QUICK_BACKEND=software' <<< "$out"
+grep -qx 'AQ_NO_AUX_RENDERER=1' <<< "$out"
+grep -q 'render_mode=llvmpipe' "$tmp/err2"
+
+# 3. Explicit LAGUNA_RENDER_MODE=llvmpipe forces software fallback even with valid ICD
+out=$(run_probe llvmpipe "$tmp/icd/good.json" 2>"$tmp/err3")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$out"
+grep -q 'render_mode=llvmpipe' "$tmp/err3"
+
+echo "ok - omamobile-device-mustang laguna-hyprland-session"

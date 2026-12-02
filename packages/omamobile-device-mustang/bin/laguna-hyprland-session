@@ -30,10 +30,14 @@ if [[ ! -S $SEATD_SOCK ]]; then
 fi
 
 shopt -s nullglob
+dri_dev_dir=${LAGUNA_DRI_DEV_DIR:-/dev/dri}
+sys_drm_dir=${LAGUNA_SYS_DRM_DIR:-/sys/class/drm}
+dri_lib_dir=${LAGUNA_DRI_LIB_DIR:-/usr/lib/dri}
+
 kms_card=
-for card in /dev/dri/card*; do
-    [[ -c $card ]] || continue
-    connectors=(/sys/class/drm/"${card##*/}"-*/status)
+for card in "$dri_dev_dir"/card*; do
+    [[ -c $card || -n ${LAGUNA_SESSION_DRY_RUN:-} ]] || continue
+    connectors=("$sys_drm_dir"/"${card##*/}"-*/status)
     if ((${#connectors[@]})); then
         kms_card=$card
         break
@@ -43,21 +47,79 @@ if [[ -z $kms_card ]]; then
     printf '%s\n' 'laguna-hyprland-session: no KMS card with connectors found' >&2
     exit 1
 fi
-export AQ_DRM_DEVICES="$kms_card" AQ_NO_AUX_RENDERER=1
 
-HAS_RENDER=0
-for render_node in /dev/dri/renderD*; do
-    [[ -c $render_node ]] || continue
-    drv=$(basename "$(readlink -f "/sys/class/drm/${render_node##*/}/device/driver")" 2>/dev/null || true)
-    if [[ -n $drv && -e "/usr/lib/dri/${drv}_dri.so" ]]; then
-        HAS_RENDER=1
-        break
-    fi
-done
-if (( ! HAS_RENDER )); then
-    export EGL_PLATFORM=gbm GALLIUM_DRIVER=llvmpipe GBM_ALWAYS_SOFTWARE=1
-    export LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
-    export QT_QUICK_BACKEND=software QT_QPA_PLATFORM=wayland
+pvr_icd_has_library() {
+    local icd_json=$1 lib_path
+    [[ -r $icd_json ]] || return 1
+    lib_path=$(sed -n 's/.*"library_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$icd_json" | head -n1)
+    [[ -n $lib_path && -r $lib_path ]]
+}
+
+requested_mode=${LAGUNA_RENDER_MODE:-auto}
+render_mode=llvmpipe
+selected_render=
+pvr_icd=
+
+if [[ $requested_mode != llvmpipe ]]; then
+    for render_node in "$dri_dev_dir"/renderD*; do
+        [[ -c $render_node || -n ${LAGUNA_SESSION_DRY_RUN:-} ]] || continue
+        drv=$(basename "$(readlink -f "$sys_drm_dir/${render_node##*/}/device/driver")" 2>/dev/null || true)
+        if [[ $requested_mode == auto && -n $drv && -e "$dri_lib_dir/${drv}_dri.so" ]]; then
+            render_mode=native-dri
+            selected_render=$render_node
+            break
+        fi
+        if [[ $drv == powervr && -e "$dri_lib_dir/zink_dri.so" ]]; then
+            if [[ -n ${LAGUNA_PVR_ICD:-} ]]; then
+                icd_cands=("$LAGUNA_PVR_ICD")
+            else
+                icd_cands=(
+                    /opt/pvr-volcanic/icd/powervr_mesa_icd.aarch64.json
+                    /usr/share/vulkan/icd.d/powervr_mesa_icd.aarch64.json
+                )
+            fi
+            for cand in "${icd_cands[@]}"; do
+                if pvr_icd_has_library "$cand"; then
+                    render_mode=pvr-volcanic
+                    selected_render=$render_node
+                    pvr_icd=$cand
+                    break 2
+                fi
+            done
+        fi
+    done
+fi
+
+export AQ_DRM_DEVICES="$kms_card"
+export EGL_PLATFORM=gbm
+export QT_QPA_PLATFORM=wayland
+export LAGUNA_RENDER_MODE="$render_mode"
+
+case "$render_mode" in
+    pvr-volcanic)
+        unset AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND
+        export GALLIUM_DRIVER=zink
+        export PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+        export VK_DRIVER_FILES="$pvr_icd"
+        export VK_ICD_FILENAMES="$pvr_icd"
+        ;;
+    native-dri)
+        unset AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND
+        ;;
+    *)
+        export AQ_NO_AUX_RENDERER=1
+        export GALLIUM_DRIVER=llvmpipe GBM_ALWAYS_SOFTWARE=1
+        export LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+        export QT_QUICK_BACKEND=software
+        ;;
+esac
+
+printf 'laguna-hyprland-session: render_mode=%s kms=%s render=%s icd=%s\n' \
+    "$render_mode" "$kms_card" "${selected_render:-none}" "${pvr_icd:-none}" >&2
+
+if [[ -n ${LAGUNA_SESSION_DRY_RUN:-} ]]; then
+    env | grep -E '^(AQ_|EGL_|GALLIUM_|GBM_|LAGUNA_|LIBGL_|MESA_|PVR_|QT_|VK_)' | sort
+    exit 0
 fi
 
 exec /usr/bin/Hyprland --i-am-really-stupid --config /root/.config/hypr/hyprland.lua
