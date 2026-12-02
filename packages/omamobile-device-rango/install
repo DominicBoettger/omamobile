@@ -18,6 +18,7 @@ install -d \
 
 install -m755 bin/omamobile-wlan-mac "$destination/usr/bin/omamobile-wlan-mac"
 install -m755 bin/laguna-hyprland-session "$destination/usr/local/bin/laguna-hyprland-session"
+install -m755 bin/chromium "$destination/usr/local/bin/chromium"
 install -m644 vendor/udev/rules.d/80-omamobile-wlan-mac.rules "$destination/usr/lib/udev/rules.d/80-omamobile-wlan-mac.rules"
 install -m644 vendor/environment.d/40-omamobile-power-key.conf "$destination/usr/lib/environment.d/40-omamobile-power-key.conf"
 install -m644 vendor/environment.d/50-laguna-mesa-cache.conf "$destination/usr/lib/environment.d/50-laguna-mesa-cache.conf"

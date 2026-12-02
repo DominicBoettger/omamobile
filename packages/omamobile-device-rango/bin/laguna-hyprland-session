@@ -1,41 +1,54 @@
 #!/usr/bin/env bash
 set -e
 
-export XDG_RUNTIME_DIR=/run/user/0
-export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/0/bus
-export LIBSEAT_BACKEND=seatd
-export SEATD_SOCK=/run/seatd.sock
-export HOME=/root USER=root TERM=xterm-256color OMARCHY_PATH=/usr/share/omarchy
-if [[ -r /usr/share/omarchy/default/bash/env-bootstrap ]]; then
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/0}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+export LIBSEAT_BACKEND="${LIBSEAT_BACKEND:-seatd}"
+export SEATD_SOCK="${SEATD_SOCK:-/run/seatd.sock}"
+export HOME="${HOME:-/root}" USER="${USER:-root}" TERM="${TERM:-xterm-256color}" OMARCHY_PATH="${OMARCHY_PATH:-/usr/share/omarchy}"
+
+env_bootstrap=${LAGUNA_ENV_BOOTSTRAP:-/usr/share/omarchy/default/bash/env-bootstrap}
+if [[ -r $env_bootstrap ]]; then
   # shellcheck source=/dev/null
-  . /usr/share/omarchy/default/bash/env-bootstrap
+  . "$env_bootstrap"
 fi
-: "${MESA_SHADER_CACHE_MAX_SIZE:=4G}"
+: "${MESA_SHADER_CACHE_MAX_SIZE:=256M}"
 export MESA_SHADER_CACHE_MAX_SIZE
 : "${OMAMOBILE_POWER_KEY_ANDROID:=1}"
 export OMAMOBILE_POWER_KEY_ANDROID
 
 install -d -m 0700 "$XDG_RUNTIME_DIR"
-bus_socket=$XDG_RUNTIME_DIR/bus
-# In /proc/net/unix, 00010000 is the accept flag and 0001 is SOCK_STREAM.
-if ! awk -v path="$bus_socket" '$4 == "00010000" && $5 == "0001" && $8 == path { listening = 1; exit } END { exit !listening }' /proc/net/unix; then
-    /usr/sbin/dbus-daemon --session --fork --address="$DBUS_SESSION_BUS_ADDRESS"
-fi
 
-for ((attempt = 0; attempt < 50; attempt++)); do
-    [[ -S $SEATD_SOCK ]] && break
-    sleep 0.1
-done
-if [[ ! -S $SEATD_SOCK ]]; then
-    printf '%s\n' 'laguna-hyprland-session: seatd socket did not appear within five seconds' >&2
-    exit 1
+if [[ -z ${LAGUNA_SKIP_SEATD_WAIT:-} ]]; then
+    for ((attempt = 0; attempt < 50; attempt++)); do
+        [[ -S $SEATD_SOCK ]] && break
+        sleep 0.1
+    done
+    if [[ ! -S $SEATD_SOCK ]]; then
+        printf '%s\n' 'laguna-hyprland-session: seatd socket did not appear within five seconds' >&2
+        exit 1
+    fi
 fi
 
 shopt -s nullglob
+dri_dev_dir=${LAGUNA_DRI_DEV_DIR:-/dev/dri}
+sys_drm_dir=${LAGUNA_SYS_DRM_DIR:-/sys/class/drm}
+dri_lib_dir=${LAGUNA_DRI_LIB_DIR:-/usr/lib/dri}
+hyprland_bin=${LAGUNA_HYPRLAND_BIN:-/usr/bin/Hyprland}
+hyprland_config=${LAGUNA_HYPRLAND_CONFIG:-/root/.config/hypr/hyprland.lua}
+state_dir=${LAGUNA_RENDER_STATE_DIR:-$XDG_RUNTIME_DIR}
+fallback_stamp=$state_dir/laguna-hyprland-gpu-fallback
+fail_window=${LAGUNA_GPU_FAIL_WINDOW_SECS:-15}
+if [[ $fail_window =~ ^[0-9]+$ ]]; then
+    fail_window=$((10#$fail_window))
+else
+    fail_window=15
+fi
+
 kms_card=
-for card in /dev/dri/card*; do
-    [[ -c $card ]] || continue
-    connectors=(/sys/class/drm/"${card##*/}"-*/status)
+for card in "$dri_dev_dir"/card*; do
+    [[ -c $card || -n ${LAGUNA_ALLOW_FAKE_DRM:-} || -n ${LAGUNA_SESSION_DRY_RUN:-} ]] || continue
+    connectors=("$sys_drm_dir"/"${card##*/}"-*/status)
     if ((${#connectors[@]})); then
         kms_card=$card
         break
@@ -45,21 +58,369 @@ if [[ -z $kms_card ]]; then
     printf '%s\n' 'laguna-hyprland-session: no KMS card with connectors found' >&2
     exit 1
 fi
-export AQ_DRM_DEVICES="$kms_card" AQ_NO_AUX_RENDERER=1
 
-HAS_RENDER=0
-for render_node in /dev/dri/renderD*; do
-    [[ -c $render_node ]] || continue
-    drv=$(basename "$(readlink -f "/sys/class/drm/${render_node##*/}/device/driver")" 2>/dev/null || true)
-    if [[ -n $drv && -e "/usr/lib/dri/${drv}_dri.so" ]]; then
-        HAS_RENDER=1
-        break
+pvr_icd_has_library() {
+    local icd_json=$1
+    [[ -f $icd_json && -r $icd_json ]] || return 1
+    python3 - "$icd_json" <<'PY'
+import json
+import os
+import struct
+import sys
+
+icd_path = sys.argv[1]
+
+def reject_constant(token):
+    raise ValueError(f"invalid JSON constant: {token}")
+
+try:
+    with open(icd_path, "r", encoding="utf-8") as fh:
+        data = json.load(fh, parse_constant=reject_constant)
+except Exception:
+    sys.exit(1)
+
+if not isinstance(data, dict):
+    sys.exit(1)
+fmt_ver = data.get("file_format_version")
+if not isinstance(fmt_ver, str) or not fmt_ver.strip():
+    sys.exit(1)
+icd = data.get("ICD")
+if not isinstance(icd, dict):
+    sys.exit(1)
+api_ver = icd.get("api_version")
+if not isinstance(api_ver, str) or not api_ver.strip():
+    sys.exit(1)
+lib_path = icd.get("library_path")
+if (
+    not isinstance(lib_path, str)
+    or not lib_path
+    or "\x00" in lib_path
+    or lib_path.strip() != lib_path
+):
+    sys.exit(1)
+
+def is_valid_elf_shared_lib(path):
+    if not os.path.isfile(path) or not os.access(path, os.R_OK):
+        return False
+    try:
+        with open(path, "rb") as fh:
+            hdr = fh.read(64)
+    except OSError:
+        return False
+    if len(hdr) < 52 or hdr[:4] != b"\x7fELF":
+        return False
+    ei_class = hdr[4]
+    ei_data = hdr[5]
+    if ei_class == 2 and len(hdr) < 64:
+        return False
+    if ei_class not in (1, 2) or ei_data not in (1, 2):
+        return False
+    endian = "<" if ei_data == 1 else ">"
+    e_type = struct.unpack(endian + "H", hdr[16:18])[0]
+    return e_type == 3  # ET_DYN
+
+if os.path.isabs(lib_path):
+    sys.exit(0 if is_valid_elf_shared_lib(lib_path) else 1)
+
+if "/" in lib_path:
+    manifest_dir = os.path.dirname(os.path.realpath(icd_path))
+    resolved = os.path.normpath(os.path.join(manifest_dir, lib_path))
+    sys.exit(0 if is_valid_elf_shared_lib(resolved) else 1)
+
+search_dirs = []
+ld_path = os.environ.get("LD_LIBRARY_PATH", "")
+if ld_path:
+    search_dirs.extend(p for p in ld_path.split(":") if p)
+search_dirs.extend(("/usr/lib", "/usr/lib64", "/lib"))
+for base in search_dirs:
+    candidate = os.path.join(base, lib_path)
+    if is_valid_elf_shared_lib(candidate):
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
+requested_mode=${LAGUNA_RENDER_MODE:-auto}
+case "$requested_mode" in
+    auto|pvr-volcanic|native-dri|llvmpipe)
+        ;;
+    *)
+        printf 'laguna-hyprland-session: unknown LAGUNA_RENDER_MODE=%s; falling back to llvmpipe\n' \
+            "$requested_mode" >&2
+        requested_mode=llvmpipe
+        ;;
+esac
+
+render_mode=llvmpipe
+selected_render=
+pvr_icd=
+
+if [[ $requested_mode == auto && -e $fallback_stamp ]]; then
+    printf 'laguna-hyprland-session: previous GPU startup failed (%s); using llvmpipe\n' \
+        "$fallback_stamp" >&2
+elif [[ $requested_mode != llvmpipe ]]; then
+    if [[ $requested_mode == pvr-volcanic || $requested_mode == native-dri ]]; then
+        rm -f "$fallback_stamp"
     fi
-done
-if (( ! HAS_RENDER )); then
-    export EGL_PLATFORM=gbm GALLIUM_DRIVER=llvmpipe GBM_ALWAYS_SOFTWARE=1
-    export LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
-    export QT_QUICK_BACKEND=software QT_QPA_PLATFORM=wayland
+    for render_node in "$dri_dev_dir"/renderD*; do
+        [[ -c $render_node || -n ${LAGUNA_ALLOW_FAKE_DRM:-} || -n ${LAGUNA_SESSION_DRY_RUN:-} ]] || continue
+        drv=$(basename "$(readlink -f "$sys_drm_dir/${render_node##*/}/device/driver")" 2>/dev/null || true)
+        if [[ ($requested_mode == auto || $requested_mode == native-dri) && -n $drv && -e "$dri_lib_dir/${drv}_dri.so" ]]; then
+            render_mode=native-dri
+            selected_render=$render_node
+            break
+        fi
+        if [[ ($requested_mode == auto || $requested_mode == pvr-volcanic) && $drv == powervr && -e "$dri_lib_dir/zink_dri.so" ]]; then
+            if [[ -n ${LAGUNA_PVR_ICD:-} ]]; then
+                icd_cands=("$LAGUNA_PVR_ICD")
+            else
+                icd_cands=(
+                    /opt/pvr-volcanic/icd/powervr_mesa_icd.aarch64.json
+                    /usr/share/vulkan/icd.d/powervr_mesa_icd.aarch64.json
+                )
+            fi
+            for cand in "${icd_cands[@]}"; do
+                if pvr_icd_has_library "$cand"; then
+                    render_mode=pvr-volcanic
+                    selected_render=$render_node
+                    pvr_icd=$cand
+                    break 2
+                fi
+            done
+        fi
+    done
 fi
 
-exec /usr/bin/Hyprland --i-am-really-stupid --config /root/.config/hypr/hyprland.lua
+dbus_address_matches_default_bus() {
+    python3 - "${DBUS_SESSION_BUS_ADDRESS:-}" "$XDG_RUNTIME_DIR/bus" <<'PY'
+import os
+import re
+import sys
+from urllib.parse import unquote_to_bytes
+
+try:
+    addr, default_sock = sys.argv[1], sys.argv[2]
+    if not addr or ";" in addr or not addr.startswith("unix:"):
+        sys.exit(2)
+    params = {}
+    for item in addr[5:].split(","):
+        if "=" not in item:
+            sys.exit(2)
+        k, v = item.split("=", 1)
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]*", k) or k in params:
+            sys.exit(2)
+        if not re.fullmatch(r"(?:[0-9A-Za-z_./\\*-]|%[0-9A-Fa-f]{2})*", v):
+            sys.exit(2)
+        raw = unquote_to_bytes(v)
+        if b"\x00" in raw:
+            sys.exit(2)
+        params[k] = raw
+    sock_path = params.get("path")
+    if not sock_path or any(k in params for k in ("abstract", "tmpdir", "dir")):
+        sys.exit(2)
+    same = os.path.realpath(sock_path) == os.path.realpath(os.fsencode(default_sock))
+    sys.exit(0 if same else 1)
+except SystemExit:
+    raise
+except Exception:
+    sys.exit(2)
+PY
+}
+
+session_bus_backend() {
+    if [[ ${started_standalone_dbus:-0} == 1 ]]; then
+        printf '%s\n' standalone
+        return 0
+    fi
+    if ! command -v systemctl >/dev/null 2>&1; then
+        # Cannot confirm whether an inherited bus is dbus-broker or dbus-daemon.
+        printf '%s\n' unknown
+        return 0
+    fi
+    local match_rc=0
+    dbus_address_matches_default_bus || match_rc=$?
+    if (( match_rc == 1 )); then
+        # Confirmed distinct unix:path socket (not an alias/escaped spelling of
+        # $XDG_RUNTIME_DIR/bus managed by systemd --user dbus-broker.service).
+        printf '%s\n' standalone
+        return 0
+    fi
+    if (( match_rc != 0 )); then
+        # Ambiguous or non-unix:path address: fail closed.
+        printf '%s\n' unknown
+        return 0
+    fi
+    local state
+    state=$(systemctl --user is-active dbus-broker.service 2>/dev/null) || true
+    case "$state" in
+        active|activating|reloading)
+            printf '%s\n' broker
+            ;;
+        inactive|failed|deactivating)
+            printf '%s\n' standalone
+            ;;
+        *)
+            # Probe failed (e.g. systemd --user unreachable or unknown state):
+            # do not assume standalone and risk sending VAR= to dbus-broker.
+            printf '%s\n' unknown
+            ;;
+    esac
+}
+
+sync_activation_env() {
+    local mode=$1
+    local unset_vars=()
+    local export_vars=(AQ_DRM_DEVICES EGL_PLATFORM QT_QPA_PLATFORM LAGUNA_RENDER_MODE MESA_SHADER_CACHE_MAX_SIZE OMAMOBILE_POWER_KEY_ANDROID)
+    local dbus_args=()
+    local var
+    local bus_backend
+
+    case "$mode" in
+        pvr-volcanic)
+            unset_vars=(AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND)
+            export_vars+=(GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD)
+            ;;
+        native-dri)
+            unset_vars=(AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD)
+            ;;
+        *)
+            unset_vars=(PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD)
+            export_vars+=(AQ_NO_AUX_RENDERER GALLIUM_DRIVER GBM_ALWAYS_SOFTWARE LIBGL_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE QT_QUICK_BACKEND)
+            ;;
+    esac
+
+    bus_backend=$(session_bus_backend)
+
+    if command -v systemctl >/dev/null 2>&1; then
+        if ! systemctl --user unset-environment "${unset_vars[@]}" 2>/dev/null || \
+           ! systemctl --user import-environment "${export_vars[@]}" 2>/dev/null; then
+            printf 'laguna-hyprland-session: warning: failed to sync systemd --user activation environment\n' >&2
+        fi
+    fi
+
+    # On dbus-broker systems, dbus-broker delegates activation env to systemd --user;
+    # sending VAR= would re-insert empty strings into systemd --user.
+    # For standalone dbus-daemon (including a custom DBUS_SESSION_BUS_ADDRESS
+    # alongside systemd --user), update the bus directly and overwrite cleared vars
+    # to empty since D-Bus has no unset op.
+    if [[ $bus_backend == standalone ]] && command -v dbus-update-activation-environment >/dev/null 2>&1; then
+        for var in "${export_vars[@]}"; do
+            dbus_args+=("$var=${!var-}")
+        done
+        for var in "${unset_vars[@]}"; do
+            dbus_args+=("$var=")
+        done
+        if ! dbus-update-activation-environment "${dbus_args[@]}" 2>/dev/null; then
+            printf 'laguna-hyprland-session: warning: failed to sync D-Bus activation environment\n' >&2
+        fi
+    fi
+}
+
+apply_render_env() {
+    local mode=$1
+    export AQ_DRM_DEVICES="$kms_card"
+    export EGL_PLATFORM=gbm
+    export QT_QPA_PLATFORM=wayland
+    export LAGUNA_RENDER_MODE="$mode"
+
+    case "$mode" in
+        pvr-volcanic)
+            unset AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND
+            export GALLIUM_DRIVER=zink
+            export PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+            export VK_DRIVER_FILES="$pvr_icd"
+            export VK_ICD_FILENAMES="$pvr_icd"
+            export LAGUNA_PVR_ICD="$pvr_icd"
+            ;;
+        native-dri)
+            unset AQ_NO_AUX_RENDERER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE QT_QUICK_BACKEND
+            unset GALLIUM_DRIVER PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD
+            ;;
+        *)
+            unset PVR_I_WANT_A_BROKEN_VULKAN_DRIVER VK_DRIVER_FILES VK_ICD_FILENAMES LAGUNA_PVR_ICD
+            export AQ_NO_AUX_RENDERER=1
+            export GALLIUM_DRIVER=llvmpipe GBM_ALWAYS_SOFTWARE=1
+            export LIBGL_ALWAYS_SOFTWARE=1 MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+            export QT_QUICK_BACKEND=software
+            ;;
+    esac
+
+    if [[ -z ${LAGUNA_SESSION_DRY_RUN:-} || -n ${LAGUNA_SYNC_ENV_IN_DRY_RUN:-} ]]; then
+        sync_activation_env "$mode"
+    fi
+}
+
+log_render_mode() {
+    printf 'laguna-hyprland-session: render_mode=%s kms=%s render=%s icd=%s\n' \
+        "$render_mode" "$kms_card" "${selected_render:-none}" "${pvr_icd:-none}" >&2
+}
+
+started_standalone_dbus=0
+ensure_session_bus() {
+    [[ -z ${LAGUNA_SKIP_DBUS_START:-} ]] || return 0
+    [[ -r /proc/net/unix ]] || return 0
+    dbus_address_matches_default_bus || return 0
+    local bus_socket=$XDG_RUNTIME_DIR/bus
+    # In /proc/net/unix, 00010000 is the accept flag and 0001 is SOCK_STREAM.
+    if ! awk -v path="$bus_socket" '$4 == "00010000" && $5 == "0001" && $8 == path { listening = 1; exit } END { exit !listening }' /proc/net/unix; then
+        /usr/sbin/dbus-daemon --session --fork --address="$DBUS_SESSION_BUS_ADDRESS"
+        started_standalone_dbus=1
+    fi
+}
+
+if [[ -z ${LAGUNA_SESSION_DRY_RUN:-} ]]; then
+    ensure_session_bus
+fi
+
+apply_render_env "$render_mode"
+log_render_mode
+
+if [[ -n ${LAGUNA_SESSION_DRY_RUN:-} ]]; then
+    env | grep -E '^(AQ_|EGL_|GALLIUM_|GBM_|LAGUNA_|LIBGL_|MESA_|OMAMOBILE_POWER_KEY_ANDROID=|PVR_|QT_|VK_)' | sort
+    exit 0
+fi
+
+if [[ $requested_mode == auto && $render_mode != llvmpipe ]]; then
+    stopping=0
+    child_pid=
+    start_sec=$SECONDS
+    trap 'stopping=1; [[ -n $child_pid ]] && kill -TERM "$child_pid" 2>/dev/null || true' TERM INT
+    # Non-interactive bash "&" ignores SIGINT/SIGQUIT in the child; restore
+    # SIG_DFL before exec so direct SIGINT terminates Hyprland cleanly.
+    python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); signal.signal(signal.SIGQUIT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+        "$hyprland_bin" --i-am-really-stupid --config "$hyprland_config" <&0 &
+    child_pid=$!
+    if (( stopping )); then
+        kill -TERM "$child_pid" 2>/dev/null || true
+    fi
+    rc=0
+    while true; do
+        wait "$child_pid" && { rc=0; break; } || rc=$?
+        if (( stopping )) && kill -0 "$child_pid" 2>/dev/null; then
+            continue
+        fi
+        break
+    done
+    trap - TERM INT
+
+    if (( rc == 0 || stopping || rc == 130 || rc == 143 )); then
+        exit 0
+    fi
+
+    elapsed=$((SECONDS - start_sec))
+    if (( elapsed < fail_window )); then
+        install -d -m 0700 "$state_dir"
+        printf '%s\n' "$render_mode" > "$fallback_stamp"
+        printf 'laguna-hyprland-session: %s failed during startup (rc=%d in %ds); falling back to llvmpipe\n' \
+            "$render_mode" "$rc" "$elapsed" >&2
+        render_mode=llvmpipe
+        selected_render=
+        pvr_icd=
+        apply_render_env "$render_mode"
+        log_render_mode
+        exec "$hyprland_bin" --i-am-really-stupid --config "$hyprland_config"
+    fi
+    exit "$rc"
+fi
+
+exec "$hyprland_bin" --i-am-really-stupid --config "$hyprland_config"

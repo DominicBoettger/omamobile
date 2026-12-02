@@ -1,7 +1,7 @@
 [Unit]
 Description=Laguna Hyprland desktop session on tty1
 Wants=user-runtime-dir@0.service user@0.service
-After=dbus.service systemd-user-sessions.service user-runtime-dir@0.service user@0.service seatd.service polkit.service upower.service NetworkManager.service
+After=dbus.service systemd-user-sessions.service user-runtime-dir@0.service user@0.service seatd.service polkit.service upower.service NetworkManager.service powervr-bind.service
 Requires=seatd.service
 
 [Service]

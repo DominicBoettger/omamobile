@@ -1,0 +1,593 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+
+pkg_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+script=$pkg_dir/bin/laguna-hyprland-session
+chromium_wrap=$pkg_dir/bin/chromium
+
+bash -n "$script"
+bash -n "$chromium_wrap"
+python3 -B -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), filename=sys.argv[1])' "$pkg_dir/bin/rango-lid-state"
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+mkdir -p "$tmp/dev/dri" "$tmp/sys/class/drm/card0-DSI-1" "$tmp/sys/class/drm/card0-DSI-2" \
+  "$tmp/sys/class/drm/renderD128/device" "$tmp/drivers/powervr" \
+  "$tmp/usr/lib/dri" "$tmp/icd/lib" "$tmp/libdir" "$tmp/runtime" "$tmp/bin"
+
+: > "$tmp/dev/dri/card0"
+: > "$tmp/dev/dri/renderD128"
+: > "$tmp/sys/class/drm/card0-DSI-1/status"
+: > "$tmp/sys/class/drm/card0-DSI-2/status"
+ln -s "$tmp/drivers/powervr" "$tmp/sys/class/drm/renderD128/device/driver"
+: > "$tmp/usr/lib/dri/zink_dri.so"
+
+# Write valid 64-byte ELF64 ET_DYN shared-object headers for positive fixtures,
+# plus invalid 4-byte/ET_EXEC/0-byte/dir stubs for negative validation tests.
+write_elf_stub() {
+  local dest=$1 etype=$2
+  python3 - "$dest" "$etype" <<'PY'
+import struct, sys
+dest, etype = sys.argv[1], int(sys.argv[2])
+hdr = bytearray(64)
+hdr[0:4] = b"\x7fELF"
+hdr[4] = 2  # ELFCLASS64
+hdr[5] = 1  # ELFDATA2LSB
+hdr[6] = 1  # EV_CURRENT
+struct.pack_into("<H", hdr, 16, etype)
+with open(dest, "wb") as fh:
+    fh.write(hdr)
+PY
+}
+write_elf_stub "$tmp/icd/libvulkan_powervr_mesa.so" 3
+write_elf_stub "$tmp/icd/lib/libvulkan_rel.so" 3
+write_elf_stub "$tmp/libdir/libvulkan_bare.so" 3
+write_elf_stub "$tmp/icd/not_shared.so" 2
+printf '\177ELF' > "$tmp/icd/trunc4.so"
+: > "$tmp/icd/empty.so"
+mkdir -p "$tmp/icd/dir_as_lib.so"
+
+cat > "$tmp/icd/good.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/multiline-rel.json" <<'EOF'
+{
+  "file_format_version": "1.0.1",
+  "ICD": {
+    "library_path":
+      "./lib/libvulkan_rel.so",
+    "api_version": "1.4.368"
+  }
+}
+EOF
+cat > "$tmp/icd/bare-name.json" <<'EOF'
+{"file_format_version":"1.0.1","ICD":{"library_path":"libvulkan_bare.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/missing-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/does-not-exist.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/empty-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/empty.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/trunc4-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/trunc4.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/exec-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/not_shared.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/dir-lib.json" <<EOF
+{"file_format_version":"1.0.1","ICD":{"library_path":"$tmp/icd/dir_as_lib.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/malformed.json" <<EOF
+{"ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so" BROKEN
+EOF
+cat > "$tmp/icd/nan.json" <<EOF
+{"file_format_version":"1.0.1","extra":NaN,"ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so","api_version":"1.4.368"}}
+EOF
+cat > "$tmp/icd/missing-versions.json" <<EOF
+{"ICD":{"library_path":"$tmp/icd/libvulkan_powervr_mesa.so"}}
+EOF
+cat > "$tmp/icd/outside-icd.json" <<EOF
+{"file_format_version":"1.0.1","library_path":"$tmp/icd/libvulkan_powervr_mesa.so","ICD":{}}
+EOF
+
+# Mock systemctl that maintains a real persistent user-env state file and models
+# dbus-broker.service active vs inactive so tests verify BOTH backends.
+cat > "$tmp/bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state=${MOCK_SYSTEMD_ENV_FILE:?}
+[[ ${1:-} == --user ]] || exit 1
+shift
+cmd=${1:-}
+shift
+if [[ $cmd == is-active ]]; then
+  case "${MOCK_DBUS_BROKER:-1}" in
+    1) echo active; exit 0 ;;
+    0) echo inactive; exit 3 ;;
+    *) exit 1 ;;
+  esac
+fi
+[[ -n ${MOCK_SYSTEMD_FAIL:-} ]] && exit 1
+touch "$state"
+case "$cmd" in
+  unset-environment)
+    for key in "$@"; do
+      python3 - "$state" "$key" <<'PY'
+import sys
+p, k = sys.argv[1], sys.argv[2]
+lines = [l for l in open(p) if not l.startswith(k + "=")]
+open(p, "w").writelines(lines)
+PY
+    done
+    ;;
+  import-environment)
+    for key in "$@"; do
+      val=${!key-}
+      python3 - "$state" "$key" "$val" <<'PY'
+import sys
+p, k, v = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = [l for l in open(p) if not l.startswith(k + "=")]
+lines.append(f"{k}={v}\n")
+open(p, "w").writelines(sorted(lines))
+PY
+    done
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+EOF
+chmod +x "$tmp/bin/systemctl"
+
+cat > "$tmp/bin/dbus-update-activation-environment" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state=${MOCK_DBUS_ENV_FILE:?}
+touch "$state"
+for kv in "$@"; do
+  key=${kv%%=*}
+  val=${kv#*=}
+  python3 - "$state" "$key" "$val" <<'PY'
+import sys
+p, k, v = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = [l for l in open(p) if not l.startswith(k + "=")]
+lines.append(f"{k}={v}\n")
+open(p, "w").writelines(sorted(lines))
+PY
+done
+EOF
+chmod +x "$tmp/bin/dbus-update-activation-environment"
+
+run_full_dry() {
+  local mode=$1 icd=$2
+  shift 2
+  env -i PATH="$tmp/bin:$PATH" \
+    XDG_RUNTIME_DIR="$tmp/runtime" \
+    LAGUNA_SKIP_SEATD_WAIT=1 \
+    LAGUNA_SKIP_DBUS_START=1 \
+    LAGUNA_ENV_BOOTSTRAP="$tmp/no-bootstrap" \
+    LAGUNA_SESSION_DRY_RUN=1 \
+    LAGUNA_SYNC_ENV_IN_DRY_RUN=1 \
+    LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+    LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+    LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+    LAGUNA_RENDER_MODE="$mode" \
+    LAGUNA_PVR_ICD="$icd" \
+    MOCK_SYSTEMD_ENV_FILE="$tmp/systemd.env" \
+    MOCK_DBUS_ENV_FILE="$tmp/dbus.env" \
+    MOCK_DBUS_BROKER=1 \
+    "$@" \
+    bash "$script"
+}
+
+assert_absent() {
+  local pat=$1 hay=$2
+  if grep -q "$pat" <<< "$hay"; then
+    printf 'unexpected match for %s\n' "$pat" >&2
+    exit 1
+  fi
+}
+
+# 1. Auto selects PowerVR Volcanic + Zink when ICD and ELF library exist,
+#    cleaning seeded llvmpipe vars from both launcher and user-manager env,
+#    and preserving rango's 256M shader cache cap and Android power-key flag.
+cat > "$tmp/systemd.env" <<'EOF'
+AQ_NO_AUX_RENDERER=1
+GALLIUM_DRIVER=llvmpipe
+GBM_ALWAYS_SOFTWARE=1
+LIBGL_ALWAYS_SOFTWARE=1
+MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+QT_QUICK_BACKEND=software
+EOF
+out=$(run_full_dry auto "$tmp/icd/good.json" \
+  AQ_NO_AUX_RENDERER=1 \
+  GALLIUM_DRIVER=llvmpipe \
+  GBM_ALWAYS_SOFTWARE=1 \
+  LIBGL_ALWAYS_SOFTWARE=1 \
+  MESA_LOADER_DRIVER_OVERRIDE=kms_swrast \
+  QT_QUICK_BACKEND=software 2>"$tmp/err1")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$out"
+grep -qx 'PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1' <<< "$out"
+grep -qx "VK_DRIVER_FILES=$tmp/icd/good.json" <<< "$out"
+grep -qx "VK_ICD_FILENAMES=$tmp/icd/good.json" <<< "$out"
+grep -qx "AQ_DRM_DEVICES=$tmp/dev/dri/card0" <<< "$out"
+grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' <<< "$out"
+grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$out"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$out"
+assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$out"
+assert_absent '^QT_QUICK_BACKEND=' "$out"
+assert_absent '^AQ_NO_AUX_RENDERER=' "$out"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$sys_env"
+grep -qx "VK_DRIVER_FILES=$tmp/icd/good.json" <<< "$sys_env"
+grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' <<< "$sys_env"
+grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$sys_env"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$sys_env"
+assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$sys_env"
+assert_absent '^QT_QUICK_BACKEND=' "$sys_env"
+assert_absent '^AQ_NO_AUX_RENDERER=' "$sys_env"
+grep -q 'render_mode=pvr-volcanic' "$tmp/err1"
+
+# 2. Multiline JSON + relative library_path resolves against manifest dir (not CWD).
+(cd / && out=$(run_full_dry auto "$tmp/icd/multiline-rel.json" 2>"$tmp/err2") && \
+  grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out" && \
+  grep -qx "VK_DRIVER_FILES=$tmp/icd/multiline-rel.json" <<< "$out")
+
+# 3. Bare library filename resolves via loader LD_LIBRARY_PATH (and fails without it).
+out=$(run_full_dry auto "$tmp/icd/bare-name.json" 2>"$tmp/err3a")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+out=$(run_full_dry auto "$tmp/icd/bare-name.json" LD_LIBRARY_PATH="$tmp/libdir" 2>"$tmp/err3b")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+
+# 4. Reject missing, 0-byte, 4-byte truncated, ET_EXEC, directory, malformed,
+#    NaN, missing-version, and outside-ICD manifests.
+for bad in missing-lib.json empty-lib.json trunc4-lib.json exec-lib.json dir-lib.json malformed.json nan.json missing-versions.json outside-icd.json; do
+  out=$(run_full_dry auto "$tmp/icd/$bad" 2>"$tmp/err_bad")
+  grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+  grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$out"
+  assert_absent '^VK_DRIVER_FILES=' "$out"
+  assert_absent '^LAGUNA_PVR_ICD=' "$out"
+done
+
+# 5. Missing zink_dri.so or missing render node falls back cleanly to llvmpipe.
+rm -f "$tmp/usr/lib/dri/zink_dri.so"
+out=$(run_full_dry auto "$tmp/icd/good.json" 2>"$tmp/err5a")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+: > "$tmp/usr/lib/dri/zink_dri.so"
+
+mv "$tmp/dev/dri/renderD128" "$tmp/dev/dri/hidden_render"
+out=$(run_full_dry auto "$tmp/icd/good.json" 2>"$tmp/err5b")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+mv "$tmp/dev/dri/hidden_render" "$tmp/dev/dri/renderD128"
+
+# 6. Switching from seeded pvr-volcanic to llvmpipe clears VK/PVR vars in both
+#    launcher and systemd user-manager env.
+out=$(run_full_dry llvmpipe "$tmp/icd/good.json" \
+  GALLIUM_DRIVER=zink \
+  PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \
+  VK_DRIVER_FILES=/old.json \
+  VK_ICD_FILENAMES=/old.json 2>"$tmp/err6")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$out"
+assert_absent '^VK_DRIVER_FILES=' "$out"
+assert_absent '^VK_ICD_FILENAMES=' "$out"
+assert_absent '^PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=' "$out"
+assert_absent '^LAGUNA_PVR_ICD=' "$out"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$sys_env"
+assert_absent '^VK_DRIVER_FILES=' "$sys_env"
+assert_absent '^VK_ICD_FILENAMES=' "$sys_env"
+assert_absent '^PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=' "$sys_env"
+assert_absent '^LAGUNA_PVR_ICD=' "$sys_env"
+
+# 7. Switching from seeded pvr-volcanic to native-dri clears BOTH zink/VK and software vars.
+: > "$tmp/usr/lib/dri/powervr_dri.so"
+out=$(run_full_dry native-dri "$tmp/icd/good.json" \
+  GALLIUM_DRIVER=zink \
+  PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \
+  VK_DRIVER_FILES=/old.json \
+  VK_ICD_FILENAMES=/old.json \
+  LIBGL_ALWAYS_SOFTWARE=1 \
+  MESA_LOADER_DRIVER_OVERRIDE=kms_swrast 2>"$tmp/err7")
+grep -qx 'LAGUNA_RENDER_MODE=native-dri' <<< "$out"
+assert_absent '^GALLIUM_DRIVER=' "$out"
+assert_absent '^VK_DRIVER_FILES=' "$out"
+assert_absent '^PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=' "$out"
+assert_absent '^LAGUNA_PVR_ICD=' "$out"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$out"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx 'LAGUNA_RENDER_MODE=native-dri' <<< "$sys_env"
+assert_absent '^GALLIUM_DRIVER=' "$sys_env"
+assert_absent '^VK_DRIVER_FILES=' "$sys_env"
+assert_absent '^LAGUNA_PVR_ICD=' "$sys_env"
+rm -f "$tmp/usr/lib/dri/powervr_dri.so"
+
+# 8. dbus-broker active or probe failure must NEVER send VAR= to
+#    dbus-update-activation-environment, while standalone dbus-daemon (or custom
+#    DBUS_SESSION_BUS_ADDRESS) updates both buses and warns on systemctl failure.
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=1 MOCK_SYSTEMD_FAIL=1 2>"$tmp/err8a")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+grep -qx "LAGUNA_PVR_ICD=$tmp/icd/good.json" <<< "$out"
+test ! -s "$tmp/dbus.env"
+grep -q 'warning: failed to sync systemd --user' "$tmp/err8a"
+
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=error MOCK_SYSTEMD_FAIL=1 2>"$tmp/err8err")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+test ! -s "$tmp/dbus.env"
+grep -q 'warning: failed to sync systemd --user' "$tmp/err8err"
+
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=0 MOCK_SYSTEMD_FAIL=1 2>"$tmp/err8b")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+grep -q 'warning: failed to sync systemd --user' "$tmp/err8b"
+dbus_env=$(cat "$tmp/dbus.env")
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$dbus_env"
+grep -qx "LAGUNA_PVR_ICD=$tmp/icd/good.json" <<< "$dbus_env"
+grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' <<< "$dbus_env"
+grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$dbus_env"
+grep -qx 'LIBGL_ALWAYS_SOFTWARE=' <<< "$dbus_env"
+grep -qx 'MESA_LOADER_DRIVER_OVERRIDE=' <<< "$dbus_env"
+
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/runtime/%62us" 2>"$tmp/err8esc")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+test ! -s "$tmp/dbus.env"
+
+for bad_addr in \
+  "unix:path=$tmp/runtime/bus,path=$tmp/other" \
+  "unix:path=$tmp/runtime/%00bus" \
+  "unix:path=$tmp/custom-bus,g%00uid=x" \
+  "unix:path=$tmp/custom%2" \
+  "unix:path=$tmp/custom,guid=%GG" \
+  "unix:path=$tmp/runtime/bus,abstract=other"; do
+  : > "$tmp/dbus.env"
+  out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+    MOCK_DBUS_BROKER=1 DBUS_SESSION_BUS_ADDRESS="$bad_addr" 2>"$tmp/err8bad")
+  grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+  test ! -s "$tmp/dbus.env"
+done
+
+: > "$tmp/dbus.env"
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  MOCK_DBUS_BROKER=1 DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/custom-bus" 2>"$tmp/err8c")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx "LAGUNA_PVR_ICD=$tmp/icd/good.json" <<< "$sys_env"
+dbus_env=$(cat "$tmp/dbus.env")
+grep -qx 'GALLIUM_DRIVER=zink' <<< "$dbus_env"
+grep -qx 'LIBGL_ALWAYS_SOFTWARE=' <<< "$dbus_env"
+
+# 9. Unknown LAGUNA_RENDER_MODE is rejected explicitly and falls back to llvmpipe.
+out=$(run_full_dry bogus-mode "$tmp/icd/good.json" 2>"$tmp/err9")
+grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
+grep -q 'unknown LAGUNA_RENDER_MODE=bogus-mode' "$tmp/err9"
+
+# 10. Bounded auto fallback: if Hyprland exits non-zero during Volcanic init
+#     (including with leading-zero decimal LAGUNA_GPU_FAIL_WINDOW_SECS=08),
+#     session switches cleanly to llvmpipe, stamps fallback, preserves stdin,
+#     and subsequent auto starts go straight to llvmpipe.
+cat > "$tmp/bin/mock-hyprland" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+stdin_val=""
+if [[ -n ${MOCK_EXPECT_STDIN:-} ]]; then
+  IFS= read -r stdin_val || true
+  printf 'stdin=%s\n' "$stdin_val" >> "${MOCK_HYPR_LOG:?}"
+fi
+printf 'launch mode=%s gallium=%s vk=%s\n' \
+  "${LAGUNA_RENDER_MODE:-}" "${GALLIUM_DRIVER:-}" "${VK_DRIVER_FILES:-none}" \
+  >> "${MOCK_HYPR_LOG:?}"
+if [[ -n ${MOCK_SELF_SIGTERM:-} ]]; then
+  kill -TERM $$
+fi
+if [[ -n ${MOCK_SELF_SIGINT:-} ]]; then
+  kill -INT $$
+  sleep 1
+  exit 99
+fi
+if [[ -n ${MOCK_WAIT_TERM:-} ]]; then
+  echo $$ > "${MOCK_CHILD_PID_FILE:?}"
+  trap 'sleep 0.2; echo reaped > "${MOCK_CHILD_DONE_FILE:?}"; exit 0' TERM
+  while true; do sleep 0.1; done
+fi
+if [[ ${LAGUNA_RENDER_MODE:-} == pvr-volcanic ]]; then
+  exit 1
+fi
+exit 0
+EOF
+chmod +x "$tmp/bin/mock-hyprland"
+
+: > "$tmp/hypr.log"
+rm -f "$tmp/runtime/laguna-hyprland-gpu-fallback"
+printf 'tty1-ok\n' | env -i PATH="$tmp/bin:$PATH" \
+  XDG_RUNTIME_DIR="$tmp/runtime" \
+  LAGUNA_SKIP_SEATD_WAIT=1 \
+  LAGUNA_SKIP_DBUS_START=1 \
+  LAGUNA_ALLOW_FAKE_DRM=1 \
+  LAGUNA_ENV_BOOTSTRAP="$tmp/no-bootstrap" \
+  LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+  LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+  LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+  LAGUNA_PVR_ICD="$tmp/icd/good.json" \
+  LAGUNA_HYPRLAND_BIN="$tmp/bin/mock-hyprland" \
+  LAGUNA_HYPRLAND_CONFIG="$tmp/hypr.lua" \
+  LAGUNA_GPU_FAIL_WINDOW_SECS=08 \
+  MOCK_SYSTEMD_ENV_FILE="$tmp/systemd.env" \
+  MOCK_DBUS_ENV_FILE="$tmp/dbus.env" \
+  MOCK_HYPR_LOG="$tmp/hypr.log" \
+  MOCK_EXPECT_STDIN=1 \
+  bash "$script" 2>"$tmp/err10a"
+
+grep -qx 'stdin=tty1-ok' "$tmp/hypr.log"
+grep -qx 'launch mode=pvr-volcanic gallium=zink vk='"$tmp/icd/good.json" "$tmp/hypr.log"
+grep -qx 'launch mode=llvmpipe gallium=llvmpipe vk=none' "$tmp/hypr.log"
+test -f "$tmp/runtime/laguna-hyprland-gpu-fallback"
+sys_env=$(cat "$tmp/systemd.env")
+grep -qx 'GALLIUM_DRIVER=llvmpipe' <<< "$sys_env"
+assert_absent '^VK_DRIVER_FILES=' "$sys_env"
+assert_absent '^LAGUNA_PVR_ICD=' "$sys_env"
+
+# Second auto start must honor fallback stamp and go directly to llvmpipe.
+: > "$tmp/hypr.log"
+env -i PATH="$tmp/bin:$PATH" \
+  XDG_RUNTIME_DIR="$tmp/runtime" \
+  LAGUNA_SKIP_SEATD_WAIT=1 \
+  LAGUNA_SKIP_DBUS_START=1 \
+  LAGUNA_ALLOW_FAKE_DRM=1 \
+  LAGUNA_ENV_BOOTSTRAP="$tmp/no-bootstrap" \
+  LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+  LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+  LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+  LAGUNA_PVR_ICD="$tmp/icd/good.json" \
+  LAGUNA_HYPRLAND_BIN="$tmp/bin/mock-hyprland" \
+  LAGUNA_HYPRLAND_CONFIG="$tmp/hypr.lua" \
+  MOCK_SYSTEMD_ENV_FILE="$tmp/systemd.env" \
+  MOCK_DBUS_ENV_FILE="$tmp/dbus.env" \
+  MOCK_HYPR_LOG="$tmp/hypr.log" \
+  bash "$script" 2>"$tmp/err10b"
+
+test "$(wc -l < "$tmp/hypr.log" | tr -d ' ')" = "1"
+grep -qx 'launch mode=llvmpipe gallium=llvmpipe vk=none' "$tmp/hypr.log"
+
+# 10c. Direct SIGTERM or SIGINT to supervised compositor terminates it cleanly,
+#      exits 0 (no Restart=on-failure loop), and does NOT write fallback stamp.
+for sig_var in MOCK_SELF_SIGTERM MOCK_SELF_SIGINT; do
+  : > "$tmp/hypr.log"
+  rm -f "$tmp/runtime/laguna-hyprland-gpu-fallback"
+  env -i PATH="$tmp/bin:$PATH" \
+    XDG_RUNTIME_DIR="$tmp/runtime" \
+    LAGUNA_SKIP_SEATD_WAIT=1 \
+    LAGUNA_SKIP_DBUS_START=1 \
+    LAGUNA_ALLOW_FAKE_DRM=1 \
+    LAGUNA_ENV_BOOTSTRAP="$tmp/no-bootstrap" \
+    LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+    LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+    LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+    LAGUNA_PVR_ICD="$tmp/icd/good.json" \
+    LAGUNA_HYPRLAND_BIN="$tmp/bin/mock-hyprland" \
+    LAGUNA_HYPRLAND_CONFIG="$tmp/hypr.lua" \
+    MOCK_SYSTEMD_ENV_FILE="$tmp/systemd.env" \
+    MOCK_DBUS_ENV_FILE="$tmp/dbus.env" \
+    MOCK_HYPR_LOG="$tmp/hypr.log" \
+    "$sig_var=1" \
+    bash "$script" 2>"$tmp/err10c_$sig_var"
+  test ! -e "$tmp/runtime/laguna-hyprland-gpu-fallback"
+  test "$(wc -l < "$tmp/hypr.log" | tr -d ' ')" = "1"
+done
+
+# 10d. SIGTERM to launcher forwards to child, waits until child is reaped,
+#      and does NOT write fallback stamp.
+: > "$tmp/hypr.log"
+rm -f "$tmp/runtime/laguna-hyprland-gpu-fallback" "$tmp/child.pid" "$tmp/child.done"
+env -i PATH="$tmp/bin:$PATH" \
+  XDG_RUNTIME_DIR="$tmp/runtime" \
+  LAGUNA_SKIP_SEATD_WAIT=1 \
+  LAGUNA_SKIP_DBUS_START=1 \
+  LAGUNA_ALLOW_FAKE_DRM=1 \
+  LAGUNA_ENV_BOOTSTRAP="$tmp/no-bootstrap" \
+  LAGUNA_DRI_DEV_DIR="$tmp/dev/dri" \
+  LAGUNA_SYS_DRM_DIR="$tmp/sys/class/drm" \
+  LAGUNA_DRI_LIB_DIR="$tmp/usr/lib/dri" \
+  LAGUNA_PVR_ICD="$tmp/icd/good.json" \
+  LAGUNA_HYPRLAND_BIN="$tmp/bin/mock-hyprland" \
+  LAGUNA_HYPRLAND_CONFIG="$tmp/hypr.lua" \
+  MOCK_SYSTEMD_ENV_FILE="$tmp/systemd.env" \
+  MOCK_DBUS_ENV_FILE="$tmp/dbus.env" \
+  MOCK_HYPR_LOG="$tmp/hypr.log" \
+  MOCK_WAIT_TERM=1 \
+  MOCK_CHILD_PID_FILE="$tmp/child.pid" \
+  MOCK_CHILD_DONE_FILE="$tmp/child.done" \
+  bash "$script" 2>"$tmp/err10d" &
+launcher_pid=$!
+for _ in $(seq 1 50); do
+  [[ -s $tmp/child.pid ]] && break
+  sleep 0.05
+done
+test -s "$tmp/child.pid"
+kill -TERM "$launcher_pid"
+wait "$launcher_pid"
+grep -qx 'reaped' "$tmp/child.done"
+test ! -e "$tmp/runtime/laguna-hyprland-gpu-fallback"
+
+# 11. Explicit pvr-volcanic clears fallback stamp and overrides bootstrap software vars.
+cat > "$tmp/bootstrap.sh" <<'EOF'
+export LIBGL_ALWAYS_SOFTWARE=1
+export MESA_LOADER_DRIVER_OVERRIDE=kms_swrast
+export QT_QUICK_BACKEND=software
+EOF
+out=$(run_full_dry pvr-volcanic "$tmp/icd/good.json" \
+  LAGUNA_ENV_BOOTSTRAP="$tmp/bootstrap.sh" 2>"$tmp/err11")
+grep -qx 'LAGUNA_RENDER_MODE=pvr-volcanic' <<< "$out"
+assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$out"
+assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$out"
+assert_absent '^QT_QUICK_BACKEND=' "$out"
+test ! -e "$tmp/runtime/laguna-hyprland-gpu-fallback"
+
+# 12. Chromium wrapper injects PowerVR Volcanic ANGLE-GLES Wayland flags only in pvr-volcanic.
+mkdir -p "$tmp/fakebin" "$tmp/home/.config" "$tmp/stage"
+cat > "$tmp/fakebin/chromium" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@"
+EOF
+chmod +x "$tmp/fakebin/chromium"
+
+cout=$(env -i PATH="$PATH" HOME="$tmp/home" LAGUNA_RENDER_MODE=pvr-volcanic \
+  LAGUNA_CHROMIUM_BIN="$tmp/fakebin/chromium" "$chromium_wrap" https://example.com)
+grep -qx -- '--use-gl=angle' <<< "$cout"
+grep -qx -- '--use-angle=gles' <<< "$cout"
+grep -qx -- '--disable-features=Vulkan,UseSkiaGraphite' <<< "$cout"
+grep -qx -- '--disable-gpu-rasterization' <<< "$cout"
+grep -qx -- '--ignore-gpu-blocklist' <<< "$cout"
+grep -qx -- 'https://example.com' <<< "$cout"
+
+# 13. Chromium wrapper passes through untouched on llvmpipe or unset render mode.
+cout=$(env -i PATH="$PATH" HOME="$tmp/home" LAGUNA_RENDER_MODE=llvmpipe \
+  LAGUNA_CHROMIUM_BIN="$tmp/fakebin/chromium" "$chromium_wrap" --incognito https://example.com)
+[[ $cout == $'--incognito\nhttps://example.com' ]]
+
+cout=$(env -i PATH="$PATH" HOME="$tmp/home" \
+  LAGUNA_CHROMIUM_BIN="$tmp/fakebin/chromium" "$chromium_wrap" https://example.com)
+[[ $cout == 'https://example.com' ]]
+
+# 14. Chromium wrapper respects explicit CLI, user multi-flag lines, and system flags overrides.
+printf '%s\n' '# comment' '--incognito --use-angle=swiftshader' '--disable-features=CustomFeature' > "$tmp/home/.config/chromium-flags.conf"
+printf '%s\n' '--ignore-gpu-blocklist' > "$tmp/sys-chromium-flags.conf"
+cout=$(env -i PATH="$PATH" HOME="$tmp/home" LAGUNA_RENDER_MODE=pvr-volcanic \
+  LAGUNA_SYSTEM_CHROMIUM_FLAGS="$tmp/sys-chromium-flags.conf" \
+  LAGUNA_CHROMIUM_BIN="$tmp/fakebin/chromium" "$chromium_wrap" --enable-gpu-rasterization https://example.com)
+assert_absent '^--use-gl=angle$' "$cout"
+assert_absent '^--use-angle=gles$' "$cout"
+assert_absent '^--disable-features=Vulkan,UseSkiaGraphite$' "$cout"
+assert_absent '^--disable-gpu-rasterization$' "$cout"
+assert_absent '^--ignore-gpu-blocklist$' "$cout"
+grep -qx -- '--enable-gpu-rasterization' <<< "$cout"
+
+# 15. Package install script stages laguna-hyprland-session, Chromium wrapper,
+#     256M Mesa cache cap, and all rango-specific dual-panel/earwig files cleanly.
+"$pkg_dir/install" "$tmp/stage"
+[[ -x "$tmp/stage/usr/local/bin/chromium" ]]
+[[ -x "$tmp/stage/usr/local/bin/laguna-hyprland-session" ]]
+[[ -x "$tmp/stage/usr/local/bin/rango-lid-state" ]]
+[[ -f "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua" ]]
+[[ -f "$tmp/stage/usr/share/omamobile/hypr/device.lua" ]]
+[[ -f "$tmp/stage/usr/lib/systemd/system/earwig.service.d/10-rango-tuning.conf" ]]
+[[ -f "$tmp/stage/usr/lib/environment.d/40-omamobile-power-key.conf" ]]
+grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' "$tmp/stage/usr/lib/environment.d/50-laguna-mesa-cache.conf"
+grep -qE '^After=.*\bpowervr-bind\.service\b' "$tmp/stage/usr/lib/systemd/system/laguna-hyprland.service"
+
+# Dry-run output must not leak unrelated OMAMOBILE_* env vars.
+out=$(run_full_dry auto "$tmp/icd/good.json" OMAMOBILE_SSH_HOST="example-host" 2>"$tmp/err15")
+assert_absent '^OMAMOBILE_SSH_HOST=' "$out"
+grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$out"
+
+echo "ok - omamobile-device-rango laguna-hyprland-session and chromium wrapper"
