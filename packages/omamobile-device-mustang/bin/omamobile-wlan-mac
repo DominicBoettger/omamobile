@@ -16,17 +16,28 @@ mac=$(tr -d '\0[:space:]' < "$source" | tr 'A-F' 'a-f')
 [[ $mac != "00:00:00:00:00:00" ]] || exit 0
 (( (16#${mac:0:2} & 3) == 0 )) || exit 0
 
-sysfs="/sys/class/net/$iface"
+sysfs=${OMAMOBILE_NET_SYSFS:-/sys/class/net}/$iface
 current=$(tr 'A-F' 'a-f' < "$sysfs/address" 2>/dev/null || true)
 [[ $current == "$mac" ]] && exit 0
 
+[[ -r $sysfs/flags ]] && flags=$(<"$sysfs/flags") || {
+  echo "omamobile-wlan-mac: cannot read $sysfs/flags" >&2
+  exit 1
+}
 was_up=0
-if [[ -r $sysfs/flags ]] && (( $(cat "$sysfs/flags") & 1 )); then
+if (( flags & 1 )); then
   was_up=1
 fi
 
 restore_link() {
-  (( was_up )) && ip link set dev "$iface" up 2>/dev/null || true
+  local rc=$?
+  if (( was_up )); then
+    if ! ip link set dev "$iface" up; then
+      echo "omamobile-wlan-mac: failed to restore $iface up" >&2
+      (( rc == 0 )) && rc=1
+    fi
+  fi
+  exit "$rc"
 }
 trap restore_link EXIT
 
