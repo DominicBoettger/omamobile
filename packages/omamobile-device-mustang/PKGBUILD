@@ -6,7 +6,8 @@ pkgdesc="Omamobile support for the Google Pixel 10 Pro XL (mustang): Hyprland se
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
-depends=(bash systemd omamobile-keyring)
+depends=(bash python systemd omamobile-keyring)
+optdepends=('chromium: default Wayland web browser for agent OAuth and web apps')
 provides=(omamobile-device)
 conflicts=(omamobile-device)
 

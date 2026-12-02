@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+import http.server, json, os, signal, socketserver, subprocess, sys, time, urllib.request
+
+MODELS_DIR = "/opt/pvr-volcanic/models"
+LLAMA_BIN = "/opt/pvr-volcanic/bin/llama-completion-fused"
+ICD_JSON = "/opt/pvr-volcanic/icd/powervr_mesa_tree_icd.aarch64.json"
+STATE_DIR = "/run/omarchy-models"
+STATE_FILE = os.path.join(STATE_DIR, "active.json")
+LAST_FILE = os.path.join(STATE_DIR, "last")
+HOST, PORT = "127.0.0.1", 8090
+
+KNOWN = {
+    "inkling-2-mini": ("Inkling 2 Mini (Vulkan)", "text"),
+    "pocketcoder": ("PocketCoder (Vulkan)", "code"),
+}
+
+
+def discover_models():
+    out = {}
+    if os.path.isdir(MODELS_DIR):
+        for fn in sorted(os.listdir(MODELS_DIR)):
+            if not fn.endswith(".gguf"):
+                continue
+            low = fn.lower()
+            if "inkling" in low:
+                recipe = "inkling-2-mini"
+            elif "pocketcoder" in low:
+                recipe = "pocketcoder"
+            else:
+                recipe = os.path.splitext(fn)[0].lower()
+            name, kind = KNOWN.get(recipe, (os.path.splitext(fn)[0], "text"))
+            out[recipe] = {"recipe": recipe, "name": name, "kind": kind, "path": os.path.join(MODELS_DIR, fn)}
+    return out
+
+
+def read_active():
+    if not os.path.exists(STATE_FILE):
+        return None
+    try:
+        st = json.load(open(STATE_FILE))
+        pid = int(st.get("pid", 0))
+        os.kill(pid, 0)
+        return st
+    except Exception:
+        try:
+            os.remove(STATE_FILE)
+        except FileNotFoundError:
+            pass
+        return None
+
+
+def ram_gib():
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                return round(kb / (1024 * 1024), 1)
+    except Exception:
+        pass
+    return 15.1
+
+
+def cmd_status():
+    catalog = discover_models()
+    active = read_active()
+    active_recipe = active.get("recipe") if active else None
+    last = ""
+    if os.path.exists(LAST_FILE):
+        last = open(LAST_FILE).read().strip()
+    if not last and catalog:
+        last = next(iter(catalog))
+    models = {}
+    for recipe, info in catalog.items():
+        is_on = (recipe == active_recipe)
+        models[recipe] = {
+            "recipe": recipe,
+            "name": info["name"],
+            "kind": info["kind"],
+            "unit": "active" if is_on else "inactive",
+            "sub_state": "running" if is_on else "dead",
+            "shared": False,
+            "fits": True,
+            "error": "",
+        }
+    print(json.dumps({
+        "installed": True,
+        "last": last,
+        "ram_total_gib": ram_gib(),
+        "vram_total_gib": 0,
+        "vram_free_gib": 0,
+        "models": models,
+    }))
+
+
+def serve_recipe(recipe):
+    catalog = discover_models()
+    info = catalog[recipe]
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/health":
+                body = json.dumps({"status": "ok", "recipe": recipe, "model": info["path"]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            else:
+                self.send_response(404)
+                self.end_headers()
+
+        def do_POST(self):
+            if self.path not in ("/v1/completions", "/completion"):
+                self.send_response(404)
+                self.end_headers()
+                return
+            ln = int(self.headers.get("Content-Length", "0"))
+            req = json.loads(self.rfile.read(ln) or b"{}")
+            prompt = str(req.get("prompt", "Hello"))
+            n_tok = str(int(req.get("max_tokens", 32)))
+            env = os.environ.copy()
+            env["VK_ICD_FILENAMES"] = ICD_JSON
+            env["MESA_SHADER_CACHE_MAX_SIZE"] = "4G"
+            res = subprocess.run(
+                [LLAMA_BIN, "-m", info["path"], "-p", prompt, "-n", n_tok, "--no-conversation"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            body = json.dumps({"model": recipe, "text": res.stdout, "returncode": res.returncode}).encode()
+            self.send_response(200 if res.returncode == 0 else 500)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    class ReusableTCP(socketserver.TCPServer):
+        allow_reuse_address = True
+
+    with ReusableTCP((HOST, PORT), Handler) as httpd:
+        httpd.serve_forever()
+
+
+def cmd_start(recipe_arg):
+    catalog = discover_models()
+    if not catalog:
+        print("No GGUF models found", file=sys.stderr)
+        sys.exit(1)
+    recipe = recipe_arg if recipe_arg in catalog else next(iter(catalog))
+    cmd_stop()
+    os.makedirs(STATE_DIR, exist_ok=True)
+    open(LAST_FILE, "w").write(recipe)
+    proc = subprocess.Popen(
+        [sys.executable, os.path.abspath(__file__), "_serve", recipe],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    open(STATE_FILE, "w").write(json.dumps({"recipe": recipe, "pid": proc.pid, "port": PORT}))
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(f"http://{HOST}:{PORT}/health", timeout=0.5) as r:
+                if r.status == 200:
+                    print(recipe)
+                    return
+        except Exception:
+            time.sleep(0.1)
+    print("Server failed to become healthy", file=sys.stderr)
+    sys.exit(1)
+
+
+def cmd_stop():
+    active = read_active()
+    if not active:
+        return
+    pid = int(active["pid"])
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGTERM)
+    except Exception:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except Exception:
+            pass
+    for _ in range(20):
+        try:
+            os.kill(pid, 0)
+            time.sleep(0.1)
+        except OSError:
+            break
+    else:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except Exception:
+            pass
+    try:
+        os.remove(STATE_FILE)
+    except FileNotFoundError:
+        pass
+
+
+if __name__ == "__main__":
+    if len(sys.argv) >= 2 and sys.argv[1] == "status":
+        cmd_status()
+    elif len(sys.argv) >= 2 and sys.argv[1] == "start":
+        cmd_start(sys.argv[2] if len(sys.argv) >= 3 else "")
+    elif len(sys.argv) >= 2 and sys.argv[1] == "stop":
+        cmd_stop()
+    elif len(sys.argv) >= 3 and sys.argv[1] == "_serve":
+        serve_recipe(sys.argv[2])
+    else:
+        print("Usage: omarchy-models <status [--json]|start [recipe]|stop>", file=sys.stderr)
+        sys.exit(2)

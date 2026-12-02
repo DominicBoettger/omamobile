@@ -1,0 +1,89 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Idempotent setup helper for Pixel 10 extras on a fresh rootfs:
+#   - mise (aarch64) + node + default coding agent CLIs
+#   - Chromium Wayland browser (--no-sandbox when running as root)
+#   - Earwig dictation default and Silicon Vitals shell plugin toggle
+set -euo pipefail
+
+export PATH="$HOME/.local/share/mise/command-wrappers/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:/usr/share/omarchy/bin:/usr/local/sbin:/usr/local/bin:/usr/bin"
+
+arch=$(uname -m)
+case "$arch" in
+  aarch64|arm64) mise_url="https://mise.jdx.dev/mise-latest-linux-arm64" ;;
+  x86_64)        mise_url="https://mise.jdx.dev/mise-latest-linux-x64" ;;
+  *) echo "omamobile-setup-pixel10-extras: unsupported architecture $arch" >&2; exit 1 ;;
+esac
+
+if ! command -v mise >/dev/null 2>&1; then
+  tmp_mise=$(mktemp /tmp/mise.XXXXXX)
+  curl -fsSL "$mise_url" -o "$tmp_mise"
+  install -m755 "$tmp_mise" /usr/local/bin/mise
+  rm -f "$tmp_mise"
+fi
+
+if [[ -f $HOME/.bashrc ]] && ! grep -q "mise/shims" "$HOME/.bashrc" 2>/dev/null; then
+  printf '\nexport PATH="$HOME/.local/share/mise/command-wrappers/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"\n' >>"$HOME/.bashrc"
+fi
+
+mise reshim --system || true
+mise reshim || true
+
+mise install node || true
+
+default_agents="claude codex cursor-agent grok muse pi"
+read -ra agents <<<"${OMAMOBILE_AGENTS:-$default_agents}"
+for agent in "${agents[@]}"; do
+  mise install "$agent" || echo "warn: failed to install $agent via mise" >&2
+done
+mise reshim --system || true
+mise reshim || true
+
+if ! command -v chromium >/dev/null 2>&1; then
+  pacman -Sy
+  pacman -S --needed --noconfirm chromium
+fi
+
+flags_file="$HOME/.config/chromium-flags.conf"
+if (( EUID == 0 )); then
+  mkdir -p "$(dirname "$flags_file")"
+  touch "$flags_file"
+  if ! grep -qxF -- "--no-sandbox" "$flags_file"; then
+    printf '\n--no-sandbox\n' >>"$flags_file"
+  fi
+fi
+
+if command -v xdg-settings >/dev/null 2>&1; then
+  xdg-settings set default-web-browser chromium.desktop || true
+fi
+
+if command -v earwig >/dev/null 2>&1; then
+  mkdir -p "$HOME/.config/omarchy/defaults"
+  printf 'earwig\n' >"$HOME/.config/omarchy/defaults/dictation"
+fi
+
+vitals_plugin=""
+for dir in "$HOME/.config/omarchy/plugins/freesilicon.silicon-vitals" \
+           "/usr/share/omamobile/shell/plugins/freesilicon.silicon-vitals" \
+           "/usr/share/omarchy/shell/plugins/freesilicon.silicon-vitals"; do
+  if [[ -d $dir ]]; then
+    vitals_plugin=$dir
+    break
+  fi
+done
+
+shell_json="$HOME/.config/omarchy/shell.json"
+if [[ -n $vitals_plugin && -f $shell_json ]]; then
+  python3 - "$shell_json" <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8") as f:
+    data = json.load(f)
+plugins = data.setdefault("plugins", [])
+if not any(isinstance(p, dict) and p.get("id") == "freesilicon.silicon-vitals" for p in plugins):
+    plugins.append({"id": "freesilicon.silicon-vitals"})
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+        f.write("\n")
+PY
+fi
