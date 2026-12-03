@@ -573,11 +573,20 @@ assert_absent '^--ignore-gpu-blocklist$' "$cout"
 grep -qx -- '--enable-gpu-rasterization' <<< "$cout"
 
 # 15. Package install script stages laguna-hyprland-session, Chromium wrapper,
-#     256M Mesa cache cap, and all rango-specific dual-panel/earwig files cleanly.
+#     256M Mesa cache cap, Bluetooth coex/addr units, and rango dual-panel files cleanly.
 "$pkg_dir/install" "$tmp/stage"
 [[ -x "$tmp/stage/usr/local/bin/chromium" ]]
 [[ -x "$tmp/stage/usr/local/bin/laguna-hyprland-session" ]]
 [[ -x "$tmp/stage/usr/local/bin/rango-lid-state" ]]
+[[ -x "$tmp/stage/usr/bin/omamobile-bt-coex" ]]
+[[ -x "$tmp/stage/usr/bin/omamobile-bt-addr" ]]
+[[ -f "$tmp/stage/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules" ]]
+[[ -f "$tmp/stage/usr/lib/systemd/system/omamobile-bt-coex.service" ]]
+[[ -f "$tmp/stage/usr/lib/systemd/system/omamobile-bt-addr@.service" ]]
+[[ -L "$tmp/stage/usr/lib/systemd/system/multi-user.target.wants/omamobile-bt-coex.service" ]]
+grep -qx 'brcmfmac' "$tmp/stage/etc/modules-load.d/laguna-rango.conf"
+assert_absent '^hci_lga_aoc$' "$tmp/stage/etc/modules-load.d/laguna-rango.conf"
+grep -q 'DRIVERS=="google-lga-aoc"' "$tmp/stage/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
 [[ -f "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua" ]]
 [[ -f "$tmp/stage/usr/share/omamobile/hypr/device.lua" ]]
 [[ -f "$tmp/stage/usr/lib/systemd/system/earwig.service.d/10-rango-tuning.conf" ]]
@@ -585,9 +594,122 @@ grep -qx -- '--enable-gpu-rasterization' <<< "$cout"
 grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' "$tmp/stage/usr/lib/environment.d/50-laguna-mesa-cache.conf"
 grep -qE '^After=.*\bpowervr-bind\.service\b' "$tmp/stage/usr/lib/systemd/system/laguna-hyprland.service"
 
+# 16. Bluetooth coex serialization and bootloader BD_ADDR provisioning scripts.
+bt_coex=$pkg_dir/bin/omamobile-bt-coex
+bt_addr=$pkg_dir/bin/omamobile-bt-addr
+bash -n "$bt_coex"
+bash -n "$bt_addr"
+
+mkdir -p "$tmp/coex/net" "$tmp/coex/mod" "$tmp/coex/drv/brcmfmac"
+: > "$tmp/coex/modprobe.log"
+cat > "$tmp/fakebin/modprobe" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "${MOCK_MODPROBE_LOG:?}"
+EOF
+chmod +x "$tmp/fakebin/modprobe"
+
+if OMAMOBILE_BT_COEX_SYS_NET="$tmp/coex/net" \
+   OMAMOBILE_BT_COEX_SYS_MODULE="$tmp/coex/mod" \
+   OMAMOBILE_BT_COEX_MODPROBE_BIN="$tmp/fakebin/modprobe" \
+   OMAMOBILE_BT_COEX_POLL_INTERVAL=0 \
+   OMAMOBILE_BT_COEX_MAX_WAIT_STEPS=1 \
+   MOCK_MODPROBE_LOG="$tmp/coex/modprobe.log" \
+   bash "$bt_coex" 2>"$tmp/coex.err"; then
+  echo "expected omamobile-bt-coex timeout without brcmfmac" >&2
+  exit 1
+fi
+[[ ! -s "$tmp/coex/modprobe.log" ]]
+
+mkdir -p "$tmp/coex/mod/brcmfmac" "$tmp/coex/net/wlP1p1s0/device"
+ln -sfn "$tmp/coex/drv/brcmfmac" "$tmp/coex/net/wlP1p1s0/device/driver"
+OMAMOBILE_BT_COEX_SYS_NET="$tmp/coex/net" \
+OMAMOBILE_BT_COEX_SYS_MODULE="$tmp/coex/mod" \
+OMAMOBILE_BT_COEX_MODPROBE_BIN="$tmp/fakebin/modprobe" \
+OMAMOBILE_BT_COEX_POLL_INTERVAL=0 \
+OMAMOBILE_BT_COEX_MAX_WAIT_STEPS=1 \
+MOCK_MODPROBE_LOG="$tmp/coex/modprobe.log" \
+bash "$bt_coex"
+[[ $(cat "$tmp/coex/modprobe.log") == "hci_lga_aoc" ]]
+
+mkdir -p "$tmp/coex/mod/hci_lga_aoc"
+: > "$tmp/coex/modprobe.log"
+OMAMOBILE_BT_COEX_SYS_NET="$tmp/coex/net" \
+OMAMOBILE_BT_COEX_SYS_MODULE="$tmp/coex/mod" \
+OMAMOBILE_BT_COEX_MODPROBE_BIN="$tmp/fakebin/modprobe" \
+MOCK_MODPROBE_LOG="$tmp/coex/modprobe.log" \
+bash "$bt_coex"
+[[ ! -s "$tmp/coex/modprobe.log" ]]
+
+cat > "$tmp/fakebin/btmgmt" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+state=${MOCK_BTMGMT_STATE:?}
+log=${MOCK_BTMGMT_LOG:?}
+[[ ${1:-} == --index && ${2:-} == 0 ]] || exit 1
+shift 2
+printf '%s\n' "$*" >> "$log"
+source "$state"
+case "${1:-}" in
+  info)
+    if [[ $powered == 1 ]]; then
+      echo "current settings: powered connectable bondable ssp"
+    else
+      echo "current settings: connectable bondable ssp"
+    fi
+    echo "addr $addr version 14 manufacturer 15 class 0x000000"
+    ;;
+  power)
+    case "${2:-}" in
+      on) powered=1 ;;
+      off) powered=0 ;;
+      *) exit 1 ;;
+    esac
+    printf 'powered=%s\naddr=%s\n' "$powered" "$addr" > "$state"
+    ;;
+  public-addr)
+    addr=${2:?}
+    printf 'powered=%s\naddr=%s\n' "$powered" "$addr" > "$state"
+    ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/fakebin/btmgmt"
+
+printf 'powered=0\naddr=AA:AA:AA:AA:AA:AA\n' > "$tmp/bt.state"
+: > "$tmp/btmgmt.log"
+
+printf '02:11:22:33:44:55\0' > "$tmp/bt_addr_local"
+OMAMOBILE_BT_ADDR_SOURCE="$tmp/bt_addr_local" \
+OMAMOBILE_BT_ADDR_MGMT_BIN="$tmp/fakebin/btmgmt" \
+MOCK_BTMGMT_STATE="$tmp/bt.state" \
+MOCK_BTMGMT_LOG="$tmp/btmgmt.log" \
+bash "$bt_addr" hci0
+[[ ! -s "$tmp/btmgmt.log" ]]
+
+printf '00:00:5e:00:53:01\0' > "$tmp/bt_addr_valid"
+OMAMOBILE_BT_ADDR_SOURCE="$tmp/bt_addr_valid" \
+OMAMOBILE_BT_ADDR_MGMT_BIN="$tmp/fakebin/btmgmt" \
+OMAMOBILE_BT_ADDR_WAIT_SEC=0 \
+OMAMOBILE_BT_ADDR_READD_SEC=0 \
+MOCK_BTMGMT_STATE="$tmp/bt.state" \
+MOCK_BTMGMT_LOG="$tmp/btmgmt.log" \
+bash "$bt_addr" hci0
+grep -qx 'powered=1' "$tmp/bt.state"
+grep -qx 'addr=00:00:5E:00:53:01' "$tmp/bt.state"
+grep -qx 'public-addr 00:00:5E:00:53:01' "$tmp/btmgmt.log"
+
+: > "$tmp/btmgmt.log"
+OMAMOBILE_BT_ADDR_SOURCE="$tmp/bt_addr_valid" \
+OMAMOBILE_BT_ADDR_MGMT_BIN="$tmp/fakebin/btmgmt" \
+OMAMOBILE_BT_ADDR_WAIT_SEC=0 \
+MOCK_BTMGMT_STATE="$tmp/bt.state" \
+MOCK_BTMGMT_LOG="$tmp/btmgmt.log" \
+bash "$bt_addr" hci0
+assert_absent '^public-addr' "$tmp/btmgmt.log"
+
 # Dry-run output must not leak unrelated OMAMOBILE_* env vars.
 out=$(run_full_dry auto "$tmp/icd/good.json" OMAMOBILE_SSH_HOST="example-host" 2>"$tmp/err15")
 assert_absent '^OMAMOBILE_SSH_HOST=' "$out"
 grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$out"
 
-echo "ok - omamobile-device-rango laguna-hyprland-session and chromium wrapper"
+echo "ok - omamobile-device-rango laguna-hyprland-session, chromium wrapper, and bluetooth coex/addr"

@@ -7,7 +7,10 @@ arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
 depends=(bash systemd omamobile-keyring)
-optdepends=('chromium: default Wayland web browser for agent OAuth and web apps')
+optdepends=(
+  'bluez-utils: btmgmt tool for bootloader Bluetooth address provisioning'
+  'chromium: default Wayland web browser for agent OAuth and web apps'
+)
 provides=(omamobile-device)
 conflicts=(omamobile-device)
 

@@ -16,9 +16,12 @@ install -d \
   "$destination/usr/lib/systemd/system/earwig.service.d" \
   "$destination/usr/lib/systemd/system/multi-user.target.wants"
 
+install -m755 bin/omamobile-bt-addr "$destination/usr/bin/omamobile-bt-addr"
+install -m755 bin/omamobile-bt-coex "$destination/usr/bin/omamobile-bt-coex"
 install -m755 bin/omamobile-wlan-mac "$destination/usr/bin/omamobile-wlan-mac"
 install -m755 bin/laguna-hyprland-session "$destination/usr/local/bin/laguna-hyprland-session"
 install -m755 bin/chromium "$destination/usr/local/bin/chromium"
+install -m644 vendor/udev/rules.d/80-omamobile-bt-addr.rules "$destination/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
 install -m644 vendor/udev/rules.d/80-omamobile-wlan-mac.rules "$destination/usr/lib/udev/rules.d/80-omamobile-wlan-mac.rules"
 install -m644 vendor/environment.d/40-omamobile-power-key.conf "$destination/usr/lib/environment.d/40-omamobile-power-key.conf"
 install -m644 vendor/environment.d/50-laguna-mesa-cache.conf "$destination/usr/lib/environment.d/50-laguna-mesa-cache.conf"
@@ -27,7 +30,10 @@ install -m644 vendor/hypr/device.lua "$destination/usr/share/omamobile/hypr/devi
 install -m644 vendor/hypr/rango-monitors.lua "$destination/usr/share/omamobile/hypr/rango-monitors.lua"
 install -m644 vendor/modules-load.d/laguna-rango.conf "$destination/etc/modules-load.d/laguna-rango.conf"
 install -m644 vendor/systemd/system/laguna-hyprland.service "$destination/usr/lib/systemd/system/laguna-hyprland.service"
+install -m644 vendor/systemd/system/omamobile-bt-addr@.service "$destination/usr/lib/systemd/system/omamobile-bt-addr@.service"
+install -m644 vendor/systemd/system/omamobile-bt-coex.service "$destination/usr/lib/systemd/system/omamobile-bt-coex.service"
 install -m644 vendor/systemd/system/powervr-bind.service "$destination/usr/lib/systemd/system/powervr-bind.service"
 install -m644 vendor/systemd/system/earwig.service.d/10-rango-tuning.conf "$destination/usr/lib/systemd/system/earwig.service.d/10-rango-tuning.conf"
 ln -sfn ../laguna-hyprland.service "$destination/usr/lib/systemd/system/multi-user.target.wants/laguna-hyprland.service"
+ln -sfn ../omamobile-bt-coex.service "$destination/usr/lib/systemd/system/multi-user.target.wants/omamobile-bt-coex.service"
 ln -sfn ../powervr-bind.service "$destination/usr/lib/systemd/system/multi-user.target.wants/powervr-bind.service"

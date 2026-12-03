@@ -1,0 +1,12 @@
+[Unit]
+Description=Load Laguna AoC Bluetooth HCI after brcmfmac WLAN initialization
+After=systemd-modules-load.service systemd-udevd.service local-fs.target
+Before=bluetooth.target bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/omamobile-bt-coex
+
+[Install]
+WantedBy=multi-user.target
