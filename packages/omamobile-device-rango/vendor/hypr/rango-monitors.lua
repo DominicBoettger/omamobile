@@ -25,7 +25,6 @@ local function activate_cover()
   hl.monitor({ output = "DSI-1", mode = "preferred", position = "0x0", scale = 2.4, disabled = false })
   hl.device({ name = "stmicroelectronics-fst2-touchscreen", output = "DSI-2", transform = 0, enabled = false })
   hl.device({ name = "synaptics-touchcomm-touchscreen", output = "DSI-1", transform = 0, enabled = true })
-  os.execute("killall -TERM squeekboard >/dev/null 2>&1 &")
 end
 
 local function activate_inner()
@@ -42,7 +41,6 @@ local function activate_inner()
   end
   hl.device({ name = "synaptics-touchcomm-touchscreen", output = "DSI-1", transform = 0, enabled = false })
   hl.device({ name = "stmicroelectronics-fst2-touchscreen", output = "DSI-2", transform = 0, enabled = true })
-  os.execute("killall -TERM squeekboard >/dev/null 2>&1 &")
 end
 
 local function read_lid_state()

@@ -1378,6 +1378,7 @@ Item {
       height: width
       fillMode: Image.PreserveAspectFit
       asynchronous: true
+      retainWhileLoading: true
       // Decode at physical pixels so PNG icons stay sharp at scale 3.
       sourceSize.width: width * Screen.devicePixelRatio
       sourceSize.height: height * Screen.devicePixelRatio

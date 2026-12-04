@@ -16,6 +16,8 @@ fi
 export MESA_SHADER_CACHE_MAX_SIZE
 : "${OMAMOBILE_POWER_KEY_ANDROID:=1}"
 export OMAMOBILE_POWER_KEY_ANDROID
+: "${OMAMOBILE_MONITOR_HANDOFF:=1}"
+export OMAMOBILE_MONITOR_HANDOFF
 
 install -d -m 0700 "$XDG_RUNTIME_DIR"
 
@@ -270,7 +272,7 @@ session_bus_backend() {
 sync_activation_env() {
     local mode=$1
     local unset_vars=()
-    local export_vars=(AQ_DRM_DEVICES EGL_PLATFORM QT_QPA_PLATFORM LAGUNA_RENDER_MODE MESA_SHADER_CACHE_MAX_SIZE OMAMOBILE_POWER_KEY_ANDROID)
+    local export_vars=(AQ_DRM_DEVICES EGL_PLATFORM QT_QPA_PLATFORM LAGUNA_RENDER_MODE MESA_SHADER_CACHE_MAX_SIZE OMAMOBILE_POWER_KEY_ANDROID OMAMOBILE_MONITOR_HANDOFF)
     local dbus_args=()
     local var
     local bus_backend
@@ -376,7 +378,7 @@ apply_render_env "$render_mode"
 log_render_mode
 
 if [[ -n ${LAGUNA_SESSION_DRY_RUN:-} ]]; then
-    env | grep -E '^(AQ_|EGL_|GALLIUM_|GBM_|LAGUNA_|LIBGL_|MESA_|OMAMOBILE_POWER_KEY_ANDROID=|PVR_|QT_|VK_)' | sort
+    env | grep -E '^(AQ_|EGL_|GALLIUM_|GBM_|LAGUNA_|LIBGL_|MESA_|OMAMOBILE_POWER_KEY_ANDROID=|OMAMOBILE_MONITOR_HANDOFF=|PVR_|QT_|VK_)' | sort
     exit 0
 fi
 

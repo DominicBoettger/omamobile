@@ -217,6 +217,7 @@ grep -qx "VK_ICD_FILENAMES=$tmp/icd/good.json" <<< "$out"
 grep -qx "AQ_DRM_DEVICES=$tmp/dev/dri/card0" <<< "$out"
 grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' <<< "$out"
 grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$out"
+grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' <<< "$out"
 assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$out"
 assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$out"
 assert_absent '^QT_QUICK_BACKEND=' "$out"
@@ -226,6 +227,7 @@ grep -qx 'GALLIUM_DRIVER=zink' <<< "$sys_env"
 grep -qx "VK_DRIVER_FILES=$tmp/icd/good.json" <<< "$sys_env"
 grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' <<< "$sys_env"
 grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$sys_env"
+grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' <<< "$sys_env"
 assert_absent '^LIBGL_ALWAYS_SOFTWARE=' "$sys_env"
 assert_absent '^MESA_LOADER_DRIVER_OVERRIDE=' "$sys_env"
 assert_absent '^QT_QUICK_BACKEND=' "$sys_env"
@@ -334,6 +336,7 @@ grep -qx 'GALLIUM_DRIVER=zink' <<< "$dbus_env"
 grep -qx "LAGUNA_PVR_ICD=$tmp/icd/good.json" <<< "$dbus_env"
 grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' <<< "$dbus_env"
 grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$dbus_env"
+grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' <<< "$dbus_env"
 grep -qx 'LIBGL_ALWAYS_SOFTWARE=' <<< "$dbus_env"
 grep -qx 'MESA_LOADER_DRIVER_OVERRIDE=' <<< "$dbus_env"
 
@@ -587,11 +590,15 @@ grep -qx -- '--enable-gpu-rasterization' <<< "$cout"
 grep -qx 'brcmfmac' "$tmp/stage/etc/modules-load.d/laguna-rango.conf"
 assert_absent '^hci_lga_aoc$' "$tmp/stage/etc/modules-load.d/laguna-rango.conf"
 grep -q 'DRIVERS=="google-lga-aoc"' "$tmp/stage/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
+[[ -f "$tmp/stage/usr/lib/udev/rules.d/65-laguna-powervr-pm.rules" ]]
+grep -q 'ATTR{power/autosuspend_delay_ms}="1000"' "$tmp/stage/usr/lib/udev/rules.d/65-laguna-powervr-pm.rules"
 [[ -f "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua" ]]
+assert_absent 'killall -TERM squeekboard' "$(cat "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua")"
 [[ -f "$tmp/stage/usr/share/omamobile/hypr/device.lua" ]]
 [[ -f "$tmp/stage/usr/lib/systemd/system/earwig.service.d/10-rango-tuning.conf" ]]
 [[ -f "$tmp/stage/usr/lib/environment.d/40-omamobile-power-key.conf" ]]
 grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' "$tmp/stage/usr/lib/environment.d/50-laguna-mesa-cache.conf"
+grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' "$tmp/stage/usr/lib/environment.d/55-rango-monitor-handoff.conf"
 grep -qE '^After=.*\bpowervr-bind\.service\b' "$tmp/stage/usr/lib/systemd/system/laguna-hyprland.service"
 
 # 16. Bluetooth coex serialization and bootloader BD_ADDR provisioning scripts.
@@ -711,5 +718,6 @@ assert_absent '^public-addr' "$tmp/btmgmt.log"
 out=$(run_full_dry auto "$tmp/icd/good.json" OMAMOBILE_SSH_HOST="example-host" 2>"$tmp/err15")
 assert_absent '^OMAMOBILE_SSH_HOST=' "$out"
 grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$out"
+grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' <<< "$out"
 
 echo "ok - omamobile-device-rango laguna-hyprland-session, chromium wrapper, and bluetooth coex/addr"
