@@ -54,10 +54,12 @@ hash mismatch, and staged-file tampering. It prints no CDT or NV hashes.
 ## Later device-side gate
 
 After t3 confirms the current slot, systemd root and fresh NV verification,
-stage and verify the expected pair locally. Read back every target that already
-exists and compare it silently with the expected staged counterpart (`cmp -s`);
-if it differs, stop without overwriting it. Install only absent targets, then
-read back and compare both canonical files. This is a provision-only step: no
+stage and verify the expected pair locally. For every target that already
+exists, require a regular non-symlink file with mode 0600, read it back
+privately, and compare it silently with the expected staged counterpart
+(`cmp -s`). If it differs, stop without overwriting it. Install only absent
+targets, then read back and compare both canonical files. This is a
+provision-only step: no
 CPIF setup or daemon start in that window. If either target fails validation,
 leave the device files unchanged and stop.
 
