@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+set -eu
+
+[ "$(readlink /proc/1/exe)" = /usr/lib/systemd/systemd ]
+[ "$(findmnt -rn -o FSTYPE --target /)" = overlay ]
+[ "$(findmnt -rn -o FSTYPE --target /run/omamobile-nbd-root/ram)" = tmpfs ]
+[ "$(cat /sys/block/nbd0/ro)" = 1 ]
+[ -r /sys/block/sda/ro ]
+for path in /sys/block/sd*/ro /sys/block/sd*/sd*/ro; do
+    [ -r "$path" ] || continue
+    [ "$(cat "$path")" = 1 ]
+done
+ip -4 addr show dev usb0 | grep -qw '172.16.42.1/24'
+ping -n -c1 -W2 172.16.42.2 >/dev/null
+printf '%s\n' 'nbdroot: systemd PID 1, RAM overlay, UFS read-only and NCM reachable'
+if [ -c /dev/ttyGS0 ]; then
+    printf '%s\n' 'nbdroot: systemd PID 1, RAM overlay, UFS read-only and NCM reachable' >/dev/ttyGS0
+fi

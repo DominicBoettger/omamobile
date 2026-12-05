@@ -71,6 +71,7 @@ UFS_RW=""
 UFS_RW_LUNS=""
 # Is $1 a disk that holds allowlisted partitions? sda always.
 ufs_rw_disk() { case " sda $UFS_RW_LUNS " in *" $1 "*) true ;; *) false ;; esac; }
+remote_root_requested() { [ -s /etc/omamobile-nfsroot ] || [ -e /etc/omamobile-nbdroot ]; }
 # The running slot's suffix: _a or _b, or nothing. Run it in a subshell
 # ($(...)): it turns off globbing for the command line's words.
 ufs_slot_add() { # one value: the first is kept, another one makes it unknown
@@ -98,6 +99,10 @@ ufs_slot_suffix() {
 }
 ufs_rw_load() {
   local list p slot mapped
+  if [ -e /etc/omamobile-nbdroot ]; then
+    ufs_ro_log "NBD root requested: every UFS partition read-only"
+    return 0
+  fi
   if [ -s /etc/omamobile-nfsroot ]; then
     ufs_ro_log "NFS root requested: every UFS partition read-only"
     return 0
@@ -178,15 +183,15 @@ ufs_ro_pass() {
     [ -e "/run/ufs-ro/$name" ] && continue
     [ -b "/dev/$name" ] || continue  # devtmpfs node not there yet: next pass
     if ufs_rw_disk "$name"; then
-      if [ -s /etc/omamobile-nfsroot ]; then
+      if remote_root_requested; then
         blockdev --setro "/dev/$name"
         read -r ro < "$s/ro"
         if [ "$ro" = 1 ]; then
           : > "/run/ufs-ro/$name"
-          ufs_ro_log "/dev/$name set read-only for NFS root"
+          ufs_ro_log "/dev/$name set read-only for remote root"
           continue
         fi
-        ufs_ro_log "FAILED to set /dev/$name read-only for NFS root"
+        ufs_ro_log "FAILED to set /dev/$name read-only for remote root"
         echo "omamobile: WARNING: /dev/$name is NOT read-only" > /dev/tty0 2>/dev/null
         continue
       fi
@@ -221,7 +226,7 @@ ufs_unguarded() {
   for s in /sys/block/sd* /sys/block/sd*/sd*; do
     [ -r "$s/ro" ] || continue
     name=${s##*/}
-    ufs_rw_disk "$name" && [ ! -s /etc/omamobile-nfsroot ] && continue
+    ufs_rw_disk "$name" && ! remote_root_requested && continue
     read -r ro < "$s/ro"
     [ "$ro" = 0 ] || continue
     part=$(ufs_partname "$s")
@@ -448,7 +453,7 @@ say "ready"
 
 # Self-recovery for bring-up: if the host never configures the USB gadget,
 # show why on screen, then crash so the phone falls back to stock Android.
-if [ "$(cat /etc/omamobile-usb-recovery 2>/dev/null)" != no ]; then
+if [ ! -e /etc/omamobile-nbdroot ] && [ "$(cat /etc/omamobile-usb-recovery 2>/dev/null)" != no ]; then
 (
   for i in $(seq 1 45); do
     grep -qx configured /sys/class/udc/*/state 2>/dev/null && exit 0
@@ -645,6 +650,12 @@ boot_root() {
 if [ -s /etc/omamobile-nfsroot ]; then
   boot_nfs
   say "nfsroot: requested root unavailable (staying in the initramfs)"
+elif [ -e /etc/omamobile-nbdroot ]; then
+  if [ -r /lib/omamobile/nbd-root ]; then
+    . /lib/omamobile/nbd-root
+    nbd_root_wait
+  fi
+  say "nbdroot: staying in the initramfs"
 else
   boot_root
 fi

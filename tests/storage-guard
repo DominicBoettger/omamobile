@@ -260,6 +260,17 @@ echo 0 > "$B/sys/block/sda/ro"
 [[ $(unguarded) == "sda" ]] || fail "NFS mode reports a writable main UFS disk"
 pass "NFS-root mode protects the main disk and every partition on the first guard pass"
 
+fake_disks
+cp "$t/etc-cheetah/omamobile-ufs-rw" "$B/etc/omamobile-ufs-rw"
+printf 'yes\n' > "$B/etc/omamobile-nbdroot"
+guard
+[[ -z $(writable) ]] || fail "NBD root's first pass leaves all UFS partitions read-only"
+[[ $(cat "$B/sys/block/sda/ro") == 1 ]] || fail "NBD root marks the main UFS disk read-only"
+[[ -z $(unguarded) ]] || fail "NBD root handover has no writable UFS device"
+echo 0 > "$B/sys/block/sda/ro"
+[[ $(unguarded) == "sda" ]] || fail "NBD root handover reports a writable main disk"
+pass "NBD root closes the allowlist and checks the whole disk before handover"
+
 awk '/^boot_nfs\(\) \{/ {on = 1} on && /omamobile.initramfs/ {marker = NR} on && /switch_root/ {handover = NR} on && /^}/ {exit} END {exit !(marker && handover && marker < handover)}' initramfs/init \
   || fail "boot_nfs honors omamobile.initramfs before switching roots"
 awk '/^boot_nfs\(\) \{/ {on = 1} on && /ufs_unguarded/ {u = NR} on && /kill -9 -1/ {k = NR} on && /^}/ {exit} END {exit !(u && k && u < k)}' initramfs/init \

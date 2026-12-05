@@ -728,6 +728,11 @@ cmd_initramfs() {
     [[ $OMAMOBILE_NFSROOT =~ ^[A-Za-z0-9.-]+:/[A-Za-z0-9._/-]+$ && $OMAMOBILE_NFSROOT != *..* && $OMAMOBILE_NFSROOT != *//* ]] ||
       die "OMAMOBILE_NFSROOT must be a host and absolute export path, for example 172.16.42.2:/srv/nfs/dipper"
   fi
+  if [[ -n ${OMAMOBILE_NBDROOT:-} ]]; then
+    ((release == 0)) || die "OMAMOBILE_NBDROOT is for local bring-up only, not --release"
+    [[ $OMAMOBILE_NBDROOT == yes && $DEVICE == rango && -z ${OMAMOBILE_NFSROOT:-} ]] ||
+      die "OMAMOBILE_NBDROOT requires yes, DEVICE=rango and no OMAMOBILE_NFSROOT"
+  fi
   local tarball="alpine-minirootfs-$ver-aarch64.tar.gz"
   local sum=9bf70a7f18ea44094cbb5f70c58f9af129c8214745743db0e68e5502cc2ce773
   mkdir -p "$dl"
@@ -794,15 +799,25 @@ cmd_initramfs() {
   # order), from this kernel build's modules_install: the directory of this
   # build's release, never an older one left in modules-staging
   local mdir rel
-  if [[ -n ${DEV_INITRAMFS_MODULES:-} ]]; then
+  if [[ ${OMAMOBILE_NBDROOT:-} == yes ]]; then
+    printf 'yes\n' > "$stage/etc/omamobile-nbdroot"
+    install -Dm644 "$ROOT/initramfs/nbd-root" "$stage/lib/omamobile/nbd-root"
+    install -Dm755 "$ROOT/initramfs/nbd-root-ready" "$stage/lib/omamobile/nbd-root-ready"
+  fi
+  if [[ -n ${DEV_INITRAMFS_MODULES:-} || ${OMAMOBILE_NBDROOT:-} == yes ]]; then
     rel=$(cat "$KERNEL_OUT/include/config/kernel.release" 2>/dev/null) ||
-      die "INITRAMFS_MODULES needs a kernel build: omamobile kernel"
+      die "initramfs modules need a kernel build: omamobile kernel"
     mdir=$KERNEL_OUT/modules-staging/lib/modules/$rel
-    [[ -d $mdir ]] || die "INITRAMFS_MODULES needs this build's modules ($rel): omamobile modules"
-    # shellcheck disable=SC2086  # a list of plain module names, checked there
-    pack_initramfs_modules "$stage/lib/modules/omamobile" "$mdir" $DEV_INITRAMFS_MODULES
+    [[ -d $mdir ]] || die "initramfs needs this build's modules ($rel): omamobile modules"
+    if [[ -n ${DEV_INITRAMFS_MODULES:-} ]]; then
+      # shellcheck disable=SC2086  # a list of plain module names, checked there
+      pack_initramfs_modules "$stage/lib/modules/omamobile" "$mdir" $DEV_INITRAMFS_MODULES
+      say "Initramfs modules ($rel): $DEV_INITRAMFS_MODULES"
+    fi
+    if [[ ${OMAMOBILE_NBDROOT:-} == yes ]]; then
+      pack_initramfs_modules "$stage/lib/omamobile/nbd-modules" "$mdir" nbd overlay
+    fi
     echo "$rel" > "$KERNEL_OUT/initramfs.release"
-    say "Initramfs modules ($rel): $DEV_INITRAMFS_MODULES"
   fi
 
   # Boot logo, drawn by init straight onto the framebuffer until Plymouth
