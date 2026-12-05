@@ -7,10 +7,13 @@ laptop session t3.
 
 ## Preconditions for local staging
 
-On t3, first confirm the two target files are absent on the current native
-Rango system. If either exists, stop and inspect it rather than overwrite it.
-Then make a fresh read-only NV backup with `tools/nv-backup -d rango --check`
-and privately capture `/proc/bootconfig`. Keep both captures private; the
+On t3, first record which of the two target files exists on the current native
+Rango system. If exactly one exists, read it back into a private capture and
+validate it against the locally staged expected counterpart before installing
+anything. Never overwrite an existing target. A mismatch or malformed file
+means stop and report it. Then make a fresh read-only NV backup with
+`tools/nv-backup -d rango --check` and privately capture `/proc/bootconfig`.
+Keep both captures private; the
 bootconfig contains the device CDT identifier and the backup contains private
 NV data. Do not copy either into this repository or send it to whitewiddow.
 
@@ -50,9 +53,19 @@ hash mismatch, and staged-file tampering. It prints no CDT or NV hashes.
 
 ## Later device-side gate
 
-After t3 separately confirms the current slot, systemd root, NV verification,
-and the two files are still absent, t3 may install only these two staged files
-to the canonical paths in a dedicated provision-only window. Read both back
-and compare their hashes against the locally verified staging directory, then
-re-run the non-start modem preflight. Stop before `cbd`, `rfsd`, profile start,
-or any boot/ONLINE operation. If any gate fails, leave CPIF OFFLINE and stop.
+After t3 confirms the current slot, systemd root and fresh NV verification,
+stage and verify the expected pair locally. Read back every target that already
+exists and compare it silently with the expected staged counterpart (`cmp -s`);
+if it differs, stop without overwriting it. Install only absent targets, then
+read back and compare both canonical files. This is a provision-only step: no
+CPIF setup or daemon start in that window. If either target fails validation,
+leave the device files unchanged and stop.
+
+For the later modem sequence, verify the provisioned files, vendor closure,
+package versions, slot and NV first. Then bind CPIF through OFFLINE using the
+approved module set with `pcie-gs201-cp allow_hw=1` while PCIe remains
+disabled. Confirm `allow_hw=Y`, CPIF OFFLINE, and absent `cbd`/`rfsd`. Only
+after that run the full daemonless `modem preflight`, because
+`profile_check` requires `/dev/umts_boot0`, `/dev/umts_rfs0`, and
+`/sys/devices/platform/cpif`. Stop on any refusal and keep `cbd`/`rfsd` absent.
+The CP start is a later, separate step.
