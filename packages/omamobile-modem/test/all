@@ -241,6 +241,22 @@ out=$(OMAMOBILE_MODEM_BOOT_MARK=$once/profile-started bash -c '
 [[ $out == *"die: "* && $out != *"would write the persistent marker"* ]] || fail "a refused check stops before the persistent marker: $out"
 pass "a refused start leaves the persistent marker as it was"
 
+# Slot selection is fail-closed across both kernel command line and bootconfig.
+# Made-up files only; a disagreement must never select a modem partition.
+slot_fn=$(sed -n '/^modem_slot_from_files() {$/,/^}$/p' profiles/modem.conf)
+[[ -n $slot_fn ]] || fail "modem_slot_from_files found in profile"
+slot_test() { bash -c 'eval "$1"; modem_slot_from_files "$2" "$3"' _ "$slot_fn" "$1" "$2"; }
+printf 'console=ttyS0 androidboot.slot_suffix=_b\n' > "$t/cmdline-b"
+printf 'androidboot.slot_suffix = "_b"\n' > "$t/bootconfig-b"
+[[ $(slot_test "$t/cmdline-b" "$t/bootconfig-b") == _b ]] || fail "matching cmdline and bootconfig select slot B"
+printf 'console=ttyS0 androidboot.slot_suffix=_a\n' > "$t/cmdline-a"
+slot_test "$t/cmdline-a" "$t/bootconfig-b" && fail "conflicting slot sources are refused"
+: > "$t/cmdline-empty"; : > "$t/bootconfig-empty"
+slot_test "$t/cmdline-empty" "$t/bootconfig-empty" && fail "missing slot is refused"
+printf 'androidboot.slot_suffix=_b androidboot.slot_suffix=_a\n' > "$t/cmdline-conflict"
+slot_test "$t/cmdline-conflict" "$t/bootconfig-empty" && fail "duplicate conflicting cmdline slots are refused"
+pass "active slot requires consistent cmdline and bootconfig"
+
 # The start script's order (M4.6, CONTRIBUTING 3.4): the provisioning
 # check, both marker refusals and the sleep-inhibitor check before anything
 # else, the bring-up latch written and synced before the first modprobe, the profile's check after the drivers
@@ -547,6 +563,24 @@ printf 'ro.boot.cdt_hwid=TESTID\npersist.vendor.modem.cdt_hwid=TESTID\n' > "$t/p
 printf 'ro.boot.cdt_hwid=TESTID\n' > "$t/p4"; cdt "$t/p4" || fail "the persist copy is optional"
 cdt "$t/missing" && fail "a missing props file is refused"
 pass "board id required"
+
+# The CDT's candidate 16-bit/8-bit pair must select exactly one entry in the
+# modem image's hardware_config.json. Labels remain deliberately described
+# as candidates until the format-string xref is confirmed.
+cdt_config_fn=$(sed -n '/^modem_cdt_config_check() {$/,/^}$/p' profiles/modem.conf)
+[[ -n $cdt_config_fn ]] || fail "modem_cdt_config_check found in profile"
+cat > "$t/hardware_config.json" <<'EOF'
+{"configurations":[{"platform":18,"product":9},{"platform":18,"product":3}]}
+EOF
+cdt_config() { bash -c 'eval "$1"; modem_cdt_config_check "$2" "$3"' _ "$cdt_config_fn" "$1" "$2"; }
+cdt_config 0x00120900010000000000000000000000 "$t/hardware_config.json" || fail "a synthetic CDT candidate pair matches its configuration"
+cdt_config 0x00130900010000000000000000000000 "$t/hardware_config.json" && fail "an absent CDT candidate pair is refused"
+cat > "$t/hardware_config-duplicate.json" <<'EOF'
+{"configurations":[{"platform":18,"product":9},{"platform":18,"product":9}]}
+EOF
+cdt_config 0x00120900010000000000000000000000 "$t/hardware_config-duplicate.json" && fail "an ambiguous CDT candidate pair is refused"
+cdt_config 0xinvalid "$t/hardware_config.json" && fail "an invalid CDT format is refused"
+pass "CDT candidate pair must uniquely match modem hardware config"
 
 # The on/off switch (the shell's Mobile network page): a fake systemctl
 # records what it's asked. "off" only masks; "on" unmasks and starts the
