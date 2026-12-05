@@ -45,6 +45,20 @@ never started. The polkit action `org.omamobile.modem.switch` lets the user
 of the active local session switch it without a password; anyone else is
 refused.
 
+# Read-only modem preflight
+
+For profiles that explicitly implement a no-write preflight, run
+`omamobile-vendor-chroot modem preflight` as root. The command checks the
+profile, builds its chroot in a private mount/PID namespace, runs setup checks,
+then exits without calling `profile_start` or `profile_stop`. The modem
+profile reads the active slot and the five required NV partitions into RAM,
+checks the backup hashes and stock NV checksums, validates the firmware TOC
+and CDT-selected RF row, and leaves the persistent NV overlay untouched. No
+`rfsd`/`cbd` process starts and the CP is neither booted nor powered off.
+
+This command is a preflight only. Its success is not a request to start the
+modem; inspect the emitted checks and stop before starting the systemd unit.
+
 # Sleep with the modem up
 
 With the modem's drivers loaded the phone doesn't sleep:

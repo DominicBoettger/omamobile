@@ -566,9 +566,8 @@ printf 'ro.boot.cdt_hwid=TESTID\n' > "$t/p4"; cdt "$t/p4" || fail "the persist c
 cdt "$t/missing" && fail "a missing props file is refused"
 pass "board id required"
 
-# The CDT's candidate 16-bit/8-bit pair must select exactly one entry in the
-# modem image's hardware_config.json. Labels remain deliberately described
-# as candidates until the format-string xref is confirmed.
+# Stock cbd disassembly confirms the ten-field CDT layout. Synthetic inputs
+# verify the required fields and exact hardware_config.json selectors.
 cdt_config_fn=$(sed -n '/^modem_cdt_config_check() {$/,/^}$/p' profiles/modem.conf)
 [[ -n $cdt_config_fn ]] || fail "modem_cdt_config_check found in profile"
 cat > "$t/hardware_config.json" <<'EOF'
@@ -588,6 +587,17 @@ cdt_config 0x00000906000100000000000000000000 "$t/hardware_config.json" && fail 
 cdt_config 0x00120006000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT product is refused"
 cdt_config 0x00120900000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT stage is refused"
 pass "full CDT selectors must uniquely match modem hardware config"
+profile_start_fn=$(sed -n '/^profile_start() {$/,/^}$/p' profiles/modem.conf)
+[[ $profile_start_fn == *'"by-name/$MODEM_PARTITION"'* && $profile_start_fn != *'by-name/modem_a'* ]] ||
+  fail "cbd is pointed at the slot selected by cmdline/bootconfig"
+profile_setup_fn=$(sed -n '/^profile_setup() {$/,/^}$/p' profiles/modem.conf)
+[[ $profile_setup_fn == *'OMAMOBILE_VENDOR_PREFLIGHT'* &&
+   $profile_setup_fn == *'data=$RUN/preflight-data'* &&
+   $profile_setup_fn == *'leaving the persistent NV overlay untouched'* &&
+   $profile_setup_fn != *'mkdir -p "$STATE/data'* &&
+   $profile_setup_fn == *'MODEM_NV_OVERLAY" apply'* ]] ||
+  fail "preflight verifies base NV without applying the persistent overlay"
+pass "modem preflight selects the active slot and leaves overlay state untouched"
 
 # The on/off switch (the shell's Mobile network page): a fake systemctl
 # records what it's asked. "off" only masks; "on" unmasks and starts the
