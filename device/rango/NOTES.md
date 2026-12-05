@@ -51,3 +51,23 @@ Conventions match `CONTRIBUTING.md` §5.1 / §5.3 and `device/mustang/NOTES.md`:
 
 - **UFS LUNs (`sda`–`sde`)** `[V]`: Adds LUN 4 (`/dev/block/sde` -> `zoned_device`, `host-managed`, ~903.1 GiB) alongside `sda` (~49.9 GiB main + `userdata` ~32.4 GiB), `sdb`/`sdc` (64 MiB Slot A/B early firmware), and `sdd` (4 MiB `devinfo`, `pinfo`, `blenv`, `mfg_data`, `rdbl`). `device/rango/device.conf` keeps `UFS_RW_LUNS` unset so `sdb`/`sdc`/`sdd`/`sde` remain read-only at the block layer (`UFS_RW="boot_b init_boot_b vendor_boot_b vendor_kernel_boot_b dtbo_b userdata"`).
 - **CRITICAL SLOT A WARNING** `[V]`: Captured `bootctl` reports Slot A (`_a`) `is-slot-bootable = 0` (`UNBOOTABLE`) and `abl_a` (`deepspace-17.4-16025385`) is older than `abl_b` (`deepspace-17.4-16119390`), with `_a != _b` across all early bootloader/firmware partitions. Per `CONTRIBUTING.md` §3.1 and `docs/RELEASES.md` §3, sync Slot A to `16119390` via full OTA and back up NV/calibration partitions before any Slot B flash.
+
+## Installed Omarchy session on 2026-12-05
+
+The Fold booted from slot B with kernel commit `95add9f147f2` and an ext4 root.
+The factory firmware source for this test was the owner's Rango
+`CP4A.261105.040.A1` image. Use `tools/extract-vendor-firmware -d rango`
+with a local factory image to stage the files.
+
+Enabling the S2DOS07X02 panel regulators exposed both DSI connectors. SDDM
+started a non-root Hyprland session with the cover display active at
+1080 × 2364. The test image used Mesa software rendering, masked the competing
+system-wide Hyprland service and loaded the Rango panel Lua fragments in the
+user session. The GPU driver was waiting for the GPU power-state clock.
+Hardware graphics acceleration and slot retention across subsequent reboots
+were unverified in this run.
+
+NetworkManager associated over Wi-Fi and three gateway probes succeeded with
+Hyprland running. The test profile lived in /run. The first boot suspended
+during user setup with the Fold closed. Applying the Fold lid policy to logind
+kept setup reachable over USB.

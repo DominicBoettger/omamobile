@@ -578,6 +578,7 @@ grep -qx -- '--enable-gpu-rasterization' <<< "$cout"
 # 15. Package install script stages laguna-hyprland-session, Chromium wrapper,
 #     256M Mesa cache cap, Bluetooth coex/addr units, and rango dual-panel files cleanly.
 "$pkg_dir/install" "$tmp/stage"
+grep -qx "HandleLidSwitch=ignore" "$tmp/stage/usr/lib/systemd/logind.conf.d/10-omamobile-lid.conf"
 [[ -x "$tmp/stage/usr/local/bin/chromium" ]]
 [[ -x "$tmp/stage/usr/local/bin/laguna-hyprland-session" ]]
 [[ -x "$tmp/stage/usr/local/bin/rango-lid-state" ]]
