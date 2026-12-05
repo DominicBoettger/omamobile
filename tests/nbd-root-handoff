@@ -63,8 +63,9 @@ diff -u "$t/expected" "$t/mounts"
 echo 'ok - a successful handover moves /run and keeps the transport tree'
 
 mkdir -p "$t/old-root" "$t/transport" "$t/proc/"{1,40,41,42,43,44,45}
-for pid in 1 40 41 45; do ln -s "$t/old-root" "$t/proc/$pid/root"; done
+for pid in 1 40 41 44 45; do ln -s "$t/old-root" "$t/proc/$pid/root"; done
 for pid in 42 43; do ln -s "$t/transport" "$t/proc/$pid/root"; done
+for pid in 1 40 41 42 43 45; do ln -s /bin/sh "$t/proc/$pid/exe"; done
 kill() { printf '%s\n' "$*" >> "$t/signals"; }
 printf 'ufs-guard\n' > "$t/proc/40/comm"
 printf 'rescue-getty\n' > "$t/proc/45/comm"
@@ -76,6 +77,23 @@ diff -u "$t/expected-signals" "$t/signals"
 grep -qx 'ended rescue PID 40 ufs-guard' "$t/process-log"
 grep -qx 'ended rescue PID 45 rescue-getty' "$t/process-log"
 echo 'ok - rescue PID 1, nbd0 owner, transport server and session, and kernel threads are excluded'
+
+busybox() {
+  if [[ $1 == timeout ]]; then
+    [[ $* == *'iflag=direct bs=4096 count=1'* ]] || return 1
+    head -c "$mock_read_count" /dev/zero
+  elif [[ $1 == wc ]]; then
+    command wc "${@:2}"
+  fi
+}
+mock_read_count=4096
+nbd_root_readthrough /fixture/nbd0
+mock_read_count=0
+if nbd_root_readthrough /fixture/nbd0; then
+  echo 'an empty NBD read must refuse handover' >&2
+  exit 1
+fi
+echo 'ok - the post-quiesce transport gate requires a full direct read'
 
 if DEVICE=rango OMAMOBILE_NBDROOT=yes bin/omamobile initramfs --release > "$t/release" 2>&1; then
   echo 'a release initramfs must refuse NBD root' >&2

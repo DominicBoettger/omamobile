@@ -156,6 +156,8 @@ nbd_root_quiesce() {
       pid=${entry##*/}
       case " $pid " in " 1 "|" $$ "|" $nbd_pid ") continue ;; esac
       case " $nbd_quiet_pids " in *" $pid "*) continue ;; esac
+      # A kernel thread may have the old root through CLONE_FS but no exe.
+      readlink "$entry/exe" >/dev/null 2>&1 || continue
       root=$(stat -Lc '%d:%i' "$entry/root" 2>/dev/null) || continue
       [ "$root" = "$old_root" ] || continue
       if kill -STOP "$pid" 2>/dev/null; then
@@ -175,6 +177,12 @@ nbd_root_end_quiet() {
   done
 }
 
+nbd_root_readthrough() {
+  local received
+  received=$(busybox timeout -k 2 5 busybox dd if="$1" iflag=direct bs=4096 count=1 status=none | busybox wc -c)
+  [ "$received" = 4096 ]
+}
+
 nbd_root_handoff() {
   local old_root transport_root nbd_pid pid proc="$NBD_ROOT/proc"
   local log="$NBD_ROOT$NBD_ROOT_RUN/handover-processes.log"
@@ -190,14 +198,17 @@ nbd_root_handoff() {
   nbd_root_move_mounts || return 1
   nbd_root_quiesce "$proc" "$old_root" "$nbd_pid"
   if ! kill -0 "$nbd_transport_pid" "$nbd_pid" 2>/dev/null ||
-    [ "$(cat "$NBD_ROOT/sys/block/nbd0/pid")" != "$nbd_pid" ]; then
+    [ "$(cat "$NBD_ROOT/sys/block/nbd0/pid")" != "$nbd_pid" ] ||
+    ! nbd_root_readthrough "$NBD_ROOT$NBD_DEV"; then
     nbd_root_restore_mounts /run /sys /proc /dev
     for pid in $nbd_quiet_pids; do kill -CONT "$pid" 2>/dev/null || :; done
+    say "nbdroot: transport unavailable after quiesce, restored rescue mounts"
     return 1
   fi
 
   printf 'preserved transport sshd PID %s and kernel NBD client PID %s\n' \
     "$nbd_transport_pid" "$nbd_pid" > "$log"
+  printf 'read 4096 bytes through NBD with O_DIRECT after quiesce\n' >> "$log"
   nbd_root_end_quiet "$proc" "$log"
   exec switch_root "$NBD_ROOT" /usr/lib/systemd/systemd --unit=omamobile-nbd-root.target
 }
