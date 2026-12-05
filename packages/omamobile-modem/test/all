@@ -572,17 +572,22 @@ pass "board id required"
 cdt_config_fn=$(sed -n '/^modem_cdt_config_check() {$/,/^}$/p' profiles/modem.conf)
 [[ -n $cdt_config_fn ]] || fail "modem_cdt_config_check found in profile"
 cat > "$t/hardware_config.json" <<'EOF'
-{"configurations":[{"platform":18,"product":9},{"platform":18,"product":3}]}
+{"configurations":[{"platform":18,"product":9,"config_table":[{"stage":6,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0},{"stage":5,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0}]},{"platform":18,"product":3,"config_table":[]}]}
 EOF
 cdt_config() { bash -c 'eval "$1"; modem_cdt_config_check "$2" "$3"' _ "$cdt_config_fn" "$1" "$2"; }
-cdt_config 0x00120900010000000000000000000000 "$t/hardware_config.json" || fail "a synthetic CDT candidate pair matches its configuration"
-cdt_config 0x00130900010000000000000000000000 "$t/hardware_config.json" && fail "an absent CDT candidate pair is refused"
+cdt_config 0x00120906000100000000000000000000 "$t/hardware_config.json" || fail "all synthetic CDT selectors match one RF configuration"
+cdt_config 0x00130906000100000000000000000000 "$t/hardware_config.json" && fail "an absent CDT platform/product pair is refused"
+cdt_config 0x00120905000100000000000000000000 "$t/hardware_config.json" || fail "a different CDT stage selects its own RF configuration"
+cdt_config 0x00120906000100000100000000000000 "$t/hardware_config.json" && fail "a CDT RF selector without an exact RF row is refused"
 cat > "$t/hardware_config-duplicate.json" <<'EOF'
-{"configurations":[{"platform":18,"product":9},{"platform":18,"product":9}]}
+{"configurations":[{"platform":18,"product":9,"config_table":[{"stage":6,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0}]},{"platform":18,"product":9,"config_table":[{"stage":6,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0}]}]}
 EOF
-cdt_config 0x00120900010000000000000000000000 "$t/hardware_config-duplicate.json" && fail "an ambiguous CDT candidate pair is refused"
+cdt_config 0x00120906000100000000000000000000 "$t/hardware_config-duplicate.json" && fail "an ambiguous CDT platform/product pair is refused"
 cdt_config 0xinvalid "$t/hardware_config.json" && fail "an invalid CDT format is refused"
-pass "CDT candidate pair must uniquely match modem hardware config"
+cdt_config 0x00000906000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT platform is refused"
+cdt_config 0x00120006000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT product is refused"
+cdt_config 0x00120900000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT stage is refused"
+pass "full CDT selectors must uniquely match modem hardware config"
 
 # The on/off switch (the shell's Mobile network page): a fake systemctl
 # records what it's asked. "off" only masks; "on" unmasks and starts the
