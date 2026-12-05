@@ -137,12 +137,20 @@
 # are found the same way. Bluetooth and the other files wait for drivers. An
 # OTA's vendor.img (from its payload.bin) works as SOURCE.
 #
+# Pixel 10 Pro Fold (-d rango), checked with CP4A.261105.040.A1:
+# The Rango kernel names the 4390 PCIe firmware brcmfmac4390-pcie with
+# board google,lga-rango. Stock carries B1 firmware, CLM, TX caps and
+# revision-specific NVRAM. The NVRAM with a module name has a different
+# boardrev. Keep the B1 files together. The Laguna GPU and AoC request
+# google/rgx.fw.signed and google/aoc-rango.bin. Stage both touch images
+# under their stock names for later use.
+#
 # Output is a tree rooted at /, under usr/lib/firmware/updates (searched before
 # linux-firmware's files, and not owned by any package). Nothing touches the phone.
 # Each run builds a whole new generation in a staging directory inside OUTDIR,
 # checks every file and the checksum list, and only then replaces the paths
 # this script owns there (usr/lib/firmware/updates, usr/share/omamobile/sensors,
-# vendor-firmware.sha256 and the -c file). A failed run, a failed replacement
+# vendor-firmware.sha256, Rango's GPU service symlink and the -c file). A failed run, a failed replacement
 # included, leaves the previous outputs as they were (if putting them back
 # fails too, the error names the directory holding them), and a reused OUTDIR
 # keeps no file from an earlier run (another device's firmware, an old sensor
@@ -195,7 +203,7 @@ Usage: extract-vendor-firmware [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
   -o DIR   staging root to write into (default: ./out/vendor-firmware); a
            successful run replaces this script's earlier outputs there
   -w DIR   scratch directory for the ~1 GB vendor.img (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), panther, raven, tegu, husky, akita or dipper
+  -d DEV   cheetah (default), panther, raven, tegu, husky, akita, rango or dipper
   -s SKU   husky: the hardware SKU (androidboot.hardware.sku), which picks the NVRAM
   -f       skip the device checks (android-info.txt board=$DEVICE, the vendor build.prop);
            dipper always requires vendor/build.prop to identify the backup as dipper
@@ -329,6 +337,22 @@ case $DEVICE_OPT in
       "firmware/bcmdhd_clm.blob_4383_a3|brcm/$FW_BASE.$BOARD.clm_blob"
       "firmware/bcmdhd_txcap.blob_4383_a3|brcm/$FW_BASE.$BOARD.txcap_blob"
     ) ;;
+  rango)
+    BOARD="google,lga-rango"
+    DEVICE=rango
+    FW_BASE="brcmfmac4390-pcie"
+    WIFI_CHIP="4390b1"
+    BT_CHIP=""
+    MAP=(
+      "firmware/fw_bcmdhd.bin_4390_b1|brcm/$FW_BASE.$BOARD.bin"
+      "firmware/bcmdhd.cal_4390_b1|brcm/$FW_BASE.$BOARD.txt"
+      "firmware/bcmdhd_clm.blob_4390_b1|brcm/$FW_BASE.$BOARD.clm_blob"
+      "firmware/bcmdhd_txcap.blob_4390_b1|brcm/$FW_BASE.$BOARD.txcap_blob"
+      "firmware/rgx.fw.signed.71.2.2448.1212|google/rgx.fw.signed"
+      "firmware/aoc.bin|google/aoc-rango.bin"
+      "firmware/st_fts_c13.ubin|st_fts_c13.ubin"
+      "firmware/synaptics.img|synaptics.img"
+    ) ;;
   dipper)
     DEVICE=dipper
     MAP=(
@@ -342,7 +366,7 @@ case $DEVICE_OPT in
       "bluetooth/image/crnv21.bin|qca/Xiaomi/dipper/crnv21.bin"
       "bluetooth/image/crbtfw21.tlv|qca/crbtfw21.tlv"
     ) ;;
-  *) die "unknown device $DEVICE_OPT (cheetah, panther, raven, tegu, husky, akita or dipper)" ;;
+  *) die "unknown device $DEVICE_OPT (cheetah, panther, raven, tegu, husky, akita, rango or dipper)" ;;
 esac
 [[ $DEVICE == husky || -z $SKU ]] || die "-s is for husky only"
 # The camera data flow (tools/extract-camera-data) exists for cheetah only
@@ -379,6 +403,20 @@ source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/lib/out-dir.sh" ||
 resolve_out_dir OUT "$OUT" "-o resolves to /: publishing would replace this machine's own directories" || exit 1
 [[ -z $CAMERA_APEX || ( -d $(dirname -- "$CAMERA_APEX") && ! -d $CAMERA_APEX ) ]] ||
   die "-c needs a file name in an existing directory: $CAMERA_APEX"
+# Kernel firmware lookup searches updates/. Rango's powervr-bind.service
+# also checks the literal path /lib/firmware/google/rgx.fw.signed.
+gpu_link=usr/lib/firmware/google/rgx.fw.signed
+gpu_target=../updates/google/rgx.fw.signed
+outputs=("$DEST_REL" usr/share/omamobile/sensors vendor-firmware.sha256)
+if [[ $DEVICE == rango || ( -L $OUT/$gpu_link && $(readlink -- "$OUT/$gpu_link") == "$gpu_target" ) ]]; then
+  [[ $(realpath -m -- "$OUT/${gpu_link%/*}") == "$OUT/${gpu_link%/*}" ]] ||
+    die "$OUT/${gpu_link%/*} resolves outside the expected staging directory"
+  if [[ -e $OUT/$gpu_link || -L $OUT/$gpu_link ]]; then
+    [[ -L $OUT/$gpu_link && $(readlink -- "$OUT/$gpu_link") == "$gpu_target" ]] ||
+      die "$OUT/$gpu_link exists and is not the extractor's GPU symlink"
+  fi
+  outputs+=("$gpu_link")  # also remove our alias when changing devices
+fi
 case $CAMERA_APEX in
   "$OUT/$DEST_REL"/*|"$OUT/usr/share/omamobile/sensors"/*|"$OUT/vendor-firmware.sha256")
     die "-c must not be inside the outputs this script replaces in $OUT" ;;
@@ -551,8 +589,8 @@ done
 
 # The AoC's sensor registry (which sensors this board has, their buses and
 # settings), read by omamobile-sensor-proxy; without it only virtual sensors.
-# husky and akita have no AoC driver yet, so they skip the registry.
-if [[ $DEVICE != husky && $DEVICE != akita && $DEVICE != dipper ]]; then
+# These four devices use this registry with omamobile-sensor-proxy.
+if [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == raven || $DEVICE == tegu ]]; then
   reg="$new/usr/share/omamobile/sensors"
   get_dir etc/sensors/registry "$reg" ||
     die "/vendor/etc/sensors/registry is missing from this image or could not be copied"
@@ -659,16 +697,20 @@ fi
   say "AoC firmware: aoc-tegu.bin ($(stat -c %s "$dest/aoc-tegu.bin") bytes)"
 [[ $DEVICE == cheetah || $DEVICE == panther || $DEVICE == raven ]] &&
   say "Speaker protection: cs35l41-dsp1-spk-prot-$DEVICE.wmfw and the top and bottom tunings"
+if [[ $DEVICE == rango ]]; then
+  mkdir -p "$new/${gpu_link%/*}"
+  ln -s "$gpu_target" "$new/$gpu_link"
+fi
 # Publish: move the previous outputs aside, then the new ones into place, all
 # renames within OUTDIR, then the -c file. A failed move puts it all back.
 publishing=1
-for p in "$DEST_REL" usr/share/omamobile/sensors vendor-firmware.sha256; do
+for p in "${outputs[@]}"; do
   if [[ -e $OUT/$p || -L $OUT/$p ]]; then   # -L: a dangling symlink too
     mkdir -p "$stage/old/$(dirname "$p")"
     mv -T -- "$OUT/$p" "$stage/old/$p"
     aside+=("$p")
   fi
-  if [[ -e $new/$p ]]; then
+  if [[ -e $new/$p || -L $new/$p ]]; then
     mkdir -p "$OUT/$(dirname "$p")"
     mv -T -- "$new/$p" "$OUT/$p"
     published+=("$p")

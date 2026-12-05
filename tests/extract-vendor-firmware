@@ -107,6 +107,15 @@ make_vendor() {
     for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do echo "WMDR $f $g" > "$v/firmware/$f"; done
     return
   fi
+  if [[ $dev == rango ]]; then
+    printf '4390b1-roml Version=1.0 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin_4390_b1"
+    echo "NVRAMRev=$g" > "$v/firmware/bcmdhd.cal_4390_b1"
+    for f in bcmdhd_clm.blob_4390_b1 bcmdhd_txcap.blob_4390_b1 \
+        rgx.fw.signed.71.2.2448.1212 aoc.bin st_fts_c13.ubin synaptics.img; do
+      echo "$f $g" > "$v/firmware/$f"
+    done
+    return
+  fi
   if [[ $dev == akita ]]; then
     # The chip revision's four files, beside a region NVRAM the tool must not take
     printf 'fictional 4383a3-roml Version=20.0.1 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin_4383_a3"
@@ -146,6 +155,7 @@ make_vendor "$t/v1" cheetah gen1
 make_vendor "$t/v2" cheetah gen2
 make_vendor "$t/husky" husky gen3
 make_vendor "$t/akita" akita gen5
+make_vendor "$t/rango" rango gen6
 make_vendor "$t/panther" panther gen4
 
 # Dipper reads local backup copies and keeps the split modem firmware beside
@@ -328,6 +338,29 @@ if run "$t/akita" "$t/ext4.img" -d akita -o "$o"; then
   pass_since "$n" "akita: a run over a cheetah generation leaves only akita's Wi-Fi files"
 else
   cat "$t/log"; fail "akita: a run over a cheetah generation succeeds"
+fi
+
+o=$t/rango-out n=$failed
+gpu=$o/usr/lib/firmware/google/rgx.fw.signed
+wifi=brcm/brcmfmac4390-pcie.google,lga-rango
+if run "$t/rango" "$t/ext4.img" -d rango -o "$o"; then
+  for pair in "aoc.bin|google/aoc-rango.bin" "rgx.fw.signed.71.2.2448.1212|google/rgx.fw.signed" \
+      "fw_bcmdhd.bin_4390_b1|$wifi.bin" "bcmdhd.cal_4390_b1|$wifi.txt" \
+      "bcmdhd_clm.blob_4390_b1|$wifi.clm_blob" "bcmdhd_txcap.blob_4390_b1|$wifi.txcap_blob" \
+      "st_fts_c13.ubin|st_fts_c13.ubin" "synaptics.img|synaptics.img"; do
+    cmp -s "$t/rango/firmware/${pair%%|*}" "$o/$FW/${pair#*|}" || fail "rango: $pair"
+  done
+  [[ $(listed "$o" | wc -l) == 8 && -L $gpu && $gpu -ef "$o/$FW/google/rgx.fw.signed" ]] ||
+    fail "rango: eight firmware files and the GPU service alias"
+  run "$t/rango" "$t/ext4.img" -d rango -o "$o" || fail "rango: reuse its own staging tree"
+  run "$t/akita" "$t/ext4.img" -d akita -o "$o" || fail "rango: replace with akita"
+  [[ ! -L $gpu ]] || fail "rango: a later device must drop the GPU alias"
+  echo owned > "$gpu"
+  if run "$t/rango" "$t/ext4.img" -d rango -o "$o"; then fail "rango: replaced unrelated GPU file"; fi
+  [[ $(cat "$gpu") == owned ]] || fail "rango: unrelated GPU file must survive"
+  pass_since "$n" "rango: BCM4390 B1, GPU, AoC and both touch images; GPU alias ownership"
+else
+  cat "$t/log"; fail "rango: staging succeeds"
 fi
 
 o=$t/akita-wrong n=$failed
