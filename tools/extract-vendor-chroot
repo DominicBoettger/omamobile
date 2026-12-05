@@ -170,8 +170,8 @@ Usage: extract-vendor-chroot -p PROFILE [-d DEVICE] [-o OUTDIR] [-w WORKDIR] [-f
   -o DIR   output directory (default: ./out/vendor-chroot-PROFILE)
   -w DIR   scratch directory for vendor.img and system.img, about 2.5 GB
            (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), raven (gnss and modem so far) or tegu
-           (gnss-slsi and modem so far)
+  -d DEV   cheetah (default), raven (gnss and modem), tegu (gnss-slsi and
+           modem), or rango (modem)
   -f       skip the device checks
 
 Install on the phone (from the omamobile repo), e.g. for gnss:
@@ -202,7 +202,8 @@ case $DEVICE in
   cheetah) ;;
   raven) [[ $PROFILE == gnss || $PROFILE == modem ]] || die "raven: gnss and modem profiles only so far" ;;
   tegu) [[ $PROFILE == gnss-slsi || $PROFILE == modem ]] || die "tegu: gnss-slsi and modem profiles only so far" ;;
-  *) die "unknown device $DEVICE (cheetah, raven or tegu)" ;;
+  rango) [[ $PROFILE == modem ]] || die "rango: modem profile only" ;;
+  *) die "unknown device $DEVICE (cheetah, raven, tegu or rango)" ;;
 esac
 profile_lists "$PROFILE"
 [[ -n $OUT ]] || OUT="./out/vendor-chroot-$PROFILE"
