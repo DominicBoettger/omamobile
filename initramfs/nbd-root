@@ -119,8 +119,16 @@ nbd_root_prepare() {
   kill -0 "$nbd_transport_pid" 2>/dev/null
 }
 
+nbd_root_restore_mounts() {
+  local m
+  for m in "$@"; do
+    mount --move "$NBD_ROOT$m" "$m" ||
+      printf 'nbdroot: could not restore %s after handover failure\n' "$m" >&2
+  done
+}
+
 nbd_root_move_mounts() {
-  local m moved="" back
+  local m moved=""
   mount --make-rprivate / || return 1
   for m in /dev /proc /sys /run; do
     mkdir -p "$NBD_ROOT$m" || return 1
@@ -129,13 +137,69 @@ nbd_root_move_mounts() {
     if mount --move "$m" "$NBD_ROOT$m"; then
       moved="$m $moved"
     else
-      for back in $moved; do
-        mount --move "$NBD_ROOT$back" "$back" ||
-          printf 'nbdroot: could not restore %s after handover failure\n' "$back" >&2
-      done
+      # The list holds only the fixed mount paths above, in reverse order.
+      nbd_root_restore_mounts $moved
       return 1
     fi
   done
+}
+
+nbd_root_quiesce() {
+  local proc=$1 old_root=$2 nbd_pid=$3 entry pid root pass
+  nbd_quiet_pids=""
+  # Freeze the old rescue userspace before removing its filesystem. A second
+  # pass catches children forked before their respawner was stopped. The
+  # transport chroot has a different root inode; the BusyBox NBD client
+  # still has the old root and is identified by the kernel's nbd0/pid.
+  for pass in 1 2; do
+    for entry in "$proc"/[0-9]*; do
+      pid=${entry##*/}
+      case " $pid " in " 1 "|" $$ "|" $nbd_pid ") continue ;; esac
+      case " $nbd_quiet_pids " in *" $pid "*) continue ;; esac
+      root=$(stat -Lc '%d:%i' "$entry/root" 2>/dev/null) || continue
+      [ "$root" = "$old_root" ] || continue
+      if kill -STOP "$pid" 2>/dev/null; then
+        nbd_quiet_pids="${nbd_quiet_pids:+$nbd_quiet_pids }$pid"
+      fi
+    done
+  done
+}
+
+nbd_root_end_quiet() {
+  local proc=$1 log=$2 pid name
+  for pid in $nbd_quiet_pids; do
+    name=$(cat "$proc/$pid/comm" 2>/dev/null) || continue
+    if kill -KILL "$pid" 2>/dev/null; then
+      printf 'ended rescue PID %s %s\n' "$pid" "$name" >> "$log"
+    fi
+  done
+}
+
+nbd_root_handoff() {
+  local old_root transport_root nbd_pid pid proc="$NBD_ROOT/proc"
+  local log="$NBD_ROOT$NBD_ROOT_RUN/handover-processes.log"
+  old_root=$(stat -Lc '%d:%i' /) || return 1
+  transport_root=$(stat -Lc '%d:%i' "$NBD_ROOT_RUN/transport") || return 1
+  [ "$old_root" != "$transport_root" ] &&
+    [ "$(stat -Lc '%d:%i' "/proc/$nbd_transport_pid/root")" = "$transport_root" ] || return 1
+  nbd_pid=$(cat /sys/block/nbd0/pid) || return 1
+  case $nbd_pid in ''|*[!0-9]*|0|1) return 1 ;; esac
+  kill -0 "$nbd_pid" 2>/dev/null || return 1
+
+  say "nbdroot: verified read-only root and UFS guard, handing off to systemd"
+  nbd_root_move_mounts || return 1
+  nbd_root_quiesce "$proc" "$old_root" "$nbd_pid"
+  if ! kill -0 "$nbd_transport_pid" "$nbd_pid" 2>/dev/null ||
+    [ "$(cat "$NBD_ROOT/sys/block/nbd0/pid")" != "$nbd_pid" ]; then
+    nbd_root_restore_mounts /run /sys /proc /dev
+    for pid in $nbd_quiet_pids; do kill -CONT "$pid" 2>/dev/null || :; done
+    return 1
+  fi
+
+  printf 'preserved transport sshd PID %s and kernel NBD client PID %s\n' \
+    "$nbd_transport_pid" "$nbd_pid" > "$log"
+  nbd_root_end_quiet "$proc" "$log"
+  exec switch_root "$NBD_ROOT" /usr/lib/systemd/systemd --unit=omamobile-nbd-root.target
 }
 
 nbd_root_wait() {
@@ -151,12 +215,7 @@ nbd_root_wait() {
     while [ ! -f "$NBD_ROOT_RUN/handover" ]; do sleep 1; done
     rm "$NBD_ROOT_RUN/handover" || return 1
     nbd_root_owned=no
-    if nbd_root_prepare; then
-      say "nbdroot: verified read-only root and UFS guard, handing off to systemd"
-      if nbd_root_move_mounts; then
-        exec switch_root "$NBD_ROOT" /usr/lib/systemd/systemd --unit=omamobile-nbd-root.target
-      fi
-    fi
+    if nbd_root_prepare; then nbd_root_handoff; fi
     if [ "$nbd_root_owned" = yes ]; then nbd_root_cleanup; fi
     say "nbdroot: handover refused, still in rescue"
   done

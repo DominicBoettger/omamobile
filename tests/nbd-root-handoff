@@ -62,6 +62,21 @@ EOF
 diff -u "$t/expected" "$t/mounts"
 echo 'ok - a successful handover moves /run and keeps the transport tree'
 
+mkdir -p "$t/old-root" "$t/transport" "$t/proc/"{1,40,41,42,43,44,45}
+for pid in 1 40 41 45; do ln -s "$t/old-root" "$t/proc/$pid/root"; done
+for pid in 42 43; do ln -s "$t/transport" "$t/proc/$pid/root"; done
+kill() { printf '%s\n' "$*" >> "$t/signals"; }
+printf 'ufs-guard\n' > "$t/proc/40/comm"
+printf 'rescue-getty\n' > "$t/proc/45/comm"
+nbd_root_quiesce "$t/proc" "$(stat -Lc '%d:%i' "$t/old-root")" 41
+[[ $nbd_quiet_pids == '40 45' ]]
+nbd_root_end_quiet "$t/proc" "$t/process-log"
+printf '%s\n' '-STOP 40' '-STOP 45' '-KILL 40' '-KILL 45' > "$t/expected-signals"
+diff -u "$t/expected-signals" "$t/signals"
+grep -qx 'ended rescue PID 40 ufs-guard' "$t/process-log"
+grep -qx 'ended rescue PID 45 rescue-getty' "$t/process-log"
+echo 'ok - rescue PID 1, nbd0 owner, transport server and session, and kernel threads are excluded'
+
 if DEVICE=rango OMAMOBILE_NBDROOT=yes bin/omamobile initramfs --release > "$t/release" 2>&1; then
   echo 'a release initramfs must refuse NBD root' >&2
   exit 1
