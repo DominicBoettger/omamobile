@@ -71,7 +71,7 @@ FORMAT = 'omamobile-modem-nv-overlay 1'
 # The filesystems the chroot gets read-write (RAM copies), as DIR/<name>.
 PARTS = ('efs', 'efs_backup', 'modem_userdata')
 # The checksum lines the overlay is bound to: every image the profile copies.
-IMAGES = ('efs.img', 'efs_backup.img', 'modem_a.img', 'modem_userdata.img', 'persist.img')
+IMAGES = ('efs.img', 'efs_backup.img', 'modem_a.img', 'modem_b.img', 'modem_userdata.img', 'persist.img')
 NV_SALT = b'Samsung_SIT_RIL'
 
 # What may come from the overlay: groups of files kept together, each with
