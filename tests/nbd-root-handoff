@@ -62,6 +62,20 @@ EOF
 diff -u "$t/expected" "$t/mounts"
 echo 'ok - a successful handover moves /run and keeps the transport tree'
 
+NBD_ROOT_RUN=$t
+NBD_DEV=/fixture/nbd0
+busybox() {
+  [[ $* == 'timeout -k 2 12 busybox nbd-client -N rango-root -t 8 127.0.0.1 10819 /fixture/nbd0' ]]
+  [[ $(readlink /proc/self/fd/0) == /dev/null ]]
+  [[ $(readlink /proc/self/fd/2) == "$t/nbd-client.log" ]]
+  printf 'stdout\n'
+  printf 'stderr\n' >&2
+}
+( nbd_root_connect ) 0<&- 1>&- 2>&-
+printf 'stdout\nstderr\n' > "$t/expected-nbd-client.log"
+diff -u "$t/expected-nbd-client.log" "$t/nbd-client.log"
+echo 'ok - the NBD launcher reserves closed stdio before calling the client'
+
 mkdir -p "$t/old-root" "$t/transport" "$t/proc/"{1,40,41,42,43,44,45}
 for pid in 1 40 41 44 45; do ln -s "$t/old-root" "$t/proc/$pid/root"; done
 for pid in 42 43; do ln -s "$t/transport" "$t/proc/$pid/root"; done

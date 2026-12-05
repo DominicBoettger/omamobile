@@ -82,6 +82,14 @@ StandardError=kmsg
 EOF
 }
 
+nbd_root_connect() {
+  # console=null can leave PID 1 with all stdio descriptors closed. BusyBox
+  # opens the NBD device and socket before daemon(0, 0), which replaces 0–2.
+  # Reserve them so daemon() cannot replace either live NBD descriptor.
+  busybox timeout -k 2 12 busybox nbd-client -N rango-root -t 8 127.0.0.1 10819 "$NBD_DEV" \
+    </dev/null >>"$NBD_ROOT_RUN/nbd-client.log" 2>&1
+}
+
 nbd_root_prepare() {
   local name size label open
   for name in nbd overlay; do
@@ -94,18 +102,24 @@ nbd_root_prepare() {
   # Mark ownership only when we have established that no export is connected.
   nbd_root_owned=yes
   mkdir -p "$NBD_ROOT" "$NBD_ROOT_RUN/ram" "$NBD_ROOT_RUN/lower" || return 1
-  busybox timeout -k 2 12 busybox nbd-client -N rango-root -t 8 127.0.0.1 10819 "$NBD_DEV" || return 1
+  nbd_root_connect || { say "nbdroot: nbd-client setup failed (see $NBD_ROOT_RUN/nbd-client.log)"; return 1; }
   for _ in $(seq 1 24); do
     size=$(cat /sys/block/nbd0/size)
     [ "$size" = 0 ] || break
     sleep 0.25
   done
-  [ "${size:-0}" != 0 ] && [ "$(blockdev --getro "$NBD_DEV")" = 1 ] || {
-    say "nbdroot: the export did not negotiate a read-only block device"
+  [ "${size:-0}" -gt 0 ] && [ -s /sys/block/nbd0/pid ] || {
+    say "nbdroot: nbd0 did not reach active state (size=${size:-0} sectors; see $NBD_ROOT_RUN/nbd-client.log)"
     return 1
   }
+  [ "$(blockdev --getro "$NBD_DEV")" = 1 ] || { say "nbdroot: nbd0 is not read-only"; return 1; }
+  say "nbdroot: nbd0 attached read-only ($size sectors)"
   # Force an actual read on this forwarding connection before attaching a root.
-  label=$(busybox timeout -k 2 12 dumpe2fs -h "$NBD_DEV" 2>/dev/null) || return 1
+  nbd_root_readthrough "$NBD_DEV" || { say "nbdroot: initial NBD read failed"; return 1; }
+  label=$(busybox timeout -k 2 12 dumpe2fs -h "$NBD_DEV" 2>>"$NBD_ROOT_RUN/nbd-client.log") || {
+    say "nbdroot: could not read the ext4 header (see $NBD_ROOT_RUN/nbd-client.log)"
+    return 1
+  }
   [ "$(printf '%s\n' "$label" | sed -n 's/^Filesystem volume name: *//p')" = omamobile-root ] || return 1
   mount -t ext4 -o ro,noload,nodev,nosuid "$NBD_DEV" "$NBD_ROOT_RUN/lower" &&
     mount -t tmpfs -o size=512m,nodev,nosuid,mode=0700 tmpfs "$NBD_ROOT_RUN/ram" &&
