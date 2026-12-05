@@ -1,0 +1,163 @@
+# SPDX-License-Identifier: MIT
+# Sourced by the local Rango initramfs. Only PID 1 can hand over the root.
+NBD_ROOT_RUN=/run/omamobile-nbd-root
+NBD_ROOT=/newroot
+NBD_DEV=/dev/nbd0
+
+nbd_transport_start() {
+  local tree="$NBD_ROOT_RUN/transport" mount_dir file
+  [ -s /root/.ssh/authorized_keys ] || return 1
+  mkdir -p "$tree/bin" "$tree/dev" "$tree/etc/dropbear" "$tree/lib" \
+    "$tree/proc" "$tree/root/.ssh" "$tree/usr/lib" "$tree/usr/sbin" || return 1
+  # Keep the forwarding sshd's chroot, loader, keys and device handles in
+  # /run, which moves to the new root. Old initramfs files are removed by
+  # switch_root, so the existing rescue sshd is not the root's transport.
+  cp -a /bin/busybox /bin/sh "$tree/bin/" &&
+    cp -a /lib/ld-musl-aarch64.so.1 /lib/libc.musl-aarch64.so.1 "$tree/lib/" &&
+    cp -a /usr/lib/libz.so.1* /usr/lib/libutmps.so* /usr/lib/libskarnet.so* "$tree/usr/lib/" &&
+    cp -a /usr/sbin/dropbear "$tree/usr/sbin/" &&
+    cp -a /etc/passwd /etc/group /etc/shadow "$tree/etc/" &&
+    cp -a /root/.ssh/authorized_keys "$tree/root/.ssh/" &&
+    chmod 0700 "$tree/root/.ssh" && chmod 0600 "$tree/root/.ssh/authorized_keys" || return 1
+  for file in /etc/dropbear/dropbear_*_host_key; do
+    [ ! -f "$file" ] || cp -a "$file" "$tree/etc/dropbear/" || return 1
+  done
+  for mount_dir in dev proc; do
+    mountpoint -q "$tree/$mount_dir" ||
+      mount --rbind "/$mount_dir" "$tree/$mount_dir" || return 1
+  done
+  chroot "$tree" /usr/sbin/dropbear -F -E -R -s -j -p 172.16.42.1:2222 &
+  nbd_transport_pid=$!
+  sleep 1
+  kill -0 "$nbd_transport_pid" 2>/dev/null || return 1
+  say "nbdroot: transport SSH ready on 172.16.42.1:2222"
+}
+
+nbd_root_cleanup() {
+  local m size
+  for m in "$NBD_ROOT" "$NBD_ROOT_RUN/ram" "$NBD_ROOT_RUN/lower"; do
+    if mountpoint -q "$m" && ! umount -l "$m"; then
+      say "nbdroot: could not detach $m"
+    fi
+  done
+  size=$(cat /sys/block/nbd0/size 2>/dev/null || echo 0)
+  if [ "$size" != 0 ] || [ -s /sys/block/nbd0/pid ]; then
+    busybox timeout -k 2 8 busybox nbd-client -d "$NBD_DEV" ||
+      say "nbdroot: could not disconnect nbd0"
+  fi
+}
+
+nbd_root_units() {
+  local units="$NBD_ROOT/etc/systemd/system" generators="$NBD_ROOT/etc/systemd/system-generators" name
+  mkdir -p "$units" "$generators" "$NBD_ROOT/usr/local/lib" || return 1
+  for name in NetworkManager.service NetworkManager-wait-online.service \
+    systemd-networkd.service systemd-networkd.socket systemd-networkd-wait-online.service \
+    systemd-network-generator.service sshd.service sshd.socket sshd@.service \
+    systemd-firstboot.service omamobile-firstboot.service systemd-repart.service \
+    omamobile-boot-success.service powervr-bind.service laguna-hyprland.service \
+    omamobile-modem.service omamobile-modem-boot.target; do
+    ln -sfn /dev/null "$units/$name" || return 1
+  done
+  for name in systemd-fstab-generator systemd-gpt-auto-generator systemd-cryptsetup-generator; do
+    ln -sfn /dev/null "$generators/$name" || return 1
+  done
+  cp -p /lib/omamobile/nbd-root-ready "$NBD_ROOT/usr/local/lib/omamobile-nbd-root-ready" || return 1
+  cat > "$units/omamobile-nbd-root.target" <<'EOF' || return 1
+[Unit]
+Description=Rango NBD root handover probe
+DefaultDependencies=no
+Requires=omamobile-nbd-root-ready.service
+After=omamobile-nbd-root-ready.service
+EOF
+  cat > "$units/omamobile-nbd-root-ready.service" <<'EOF'
+[Unit]
+Description=Check the live Rango NBD root after handover
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/omamobile-nbd-root-ready
+StandardOutput=kmsg
+StandardError=kmsg
+EOF
+}
+
+nbd_root_prepare() {
+  local name size label open
+  for name in nbd overlay; do
+    if [ ! -d "/sys/module/$name" ] && [ -f "/lib/omamobile/nbd-modules/$name.ko" ]; then
+      insmod "/lib/omamobile/nbd-modules/$name.ko" || return 1
+    fi
+  done
+  [ -b "$NBD_DEV" ] && [ "$(cat /sys/block/nbd0/size)" = 0 ] &&
+    [ ! -s /sys/block/nbd0/pid ] || { say "nbdroot: nbd0 unavailable or busy"; return 1; }
+  # Mark ownership only when we have established that no export is connected.
+  nbd_root_owned=yes
+  mkdir -p "$NBD_ROOT" "$NBD_ROOT_RUN/ram" "$NBD_ROOT_RUN/lower" || return 1
+  busybox timeout -k 2 12 busybox nbd-client -N rango-root -t 8 127.0.0.1 10819 "$NBD_DEV" || return 1
+  for _ in $(seq 1 24); do
+    size=$(cat /sys/block/nbd0/size)
+    [ "$size" = 0 ] || break
+    sleep 0.25
+  done
+  [ "${size:-0}" != 0 ] && [ "$(blockdev --getro "$NBD_DEV")" = 1 ] || {
+    say "nbdroot: the export did not negotiate a read-only block device"
+    return 1
+  }
+  # Force an actual read on this forwarding connection before attaching a root.
+  label=$(busybox timeout -k 2 12 dumpe2fs -h "$NBD_DEV" 2>/dev/null) || return 1
+  [ "$(printf '%s\n' "$label" | sed -n 's/^Filesystem volume name: *//p')" = omamobile-root ] || return 1
+  mount -t ext4 -o ro,noload,nodev,nosuid "$NBD_DEV" "$NBD_ROOT_RUN/lower" &&
+    mount -t tmpfs -o size=512m,nodev,nosuid,mode=0700 tmpfs "$NBD_ROOT_RUN/ram" &&
+    mkdir "$NBD_ROOT_RUN/ram/upper" "$NBD_ROOT_RUN/ram/work" &&
+    mount -t overlay -o "lowerdir=$NBD_ROOT_RUN/lower,upperdir=$NBD_ROOT_RUN/ram/upper,workdir=$NBD_ROOT_RUN/ram/work,nodev,nosuid" overlay "$NBD_ROOT" || return 1
+  [ -x "$NBD_ROOT/usr/lib/systemd/systemd" ] && nbd_root_units || return 1
+  ufs_ro_pass
+  open=$(ufs_unguarded)
+  [ -r /sys/block/sda/ro ] && [ -z "$open" ] || { say "nbdroot: incomplete UFS write guard"; return 1; }
+  # sshd, its forwarding session and the NBD process must remain alive.
+  kill -0 "$nbd_transport_pid" 2>/dev/null
+}
+
+nbd_root_move_mounts() {
+  local m moved="" back
+  mount --make-rprivate / || return 1
+  for m in /dev /proc /sys /run; do
+    mkdir -p "$NBD_ROOT$m" || return 1
+  done
+  for m in /dev /proc /sys /run; do
+    if mount --move "$m" "$NBD_ROOT$m"; then
+      moved="$m $moved"
+    else
+      for back in $moved; do
+        mount --move "$NBD_ROOT$back" "$back" ||
+          printf 'nbdroot: could not restore %s after handover failure\n' "$back" >&2
+      done
+      return 1
+    fi
+  done
+}
+
+nbd_root_wait() {
+  [ "$$" = 1 ] || return 1
+  [ "$(cat /etc/omamobile-nbdroot)" = yes ] && [ "$(ufs_slot_suffix)" = _b ] &&
+    tr '\000' '\n' </sys/firmware/devicetree/base/compatible | grep -Fxq google,lga-rango || return 1
+  grep -qw omamobile.initramfs /proc/cmdline && return 1
+  mkdir -m 0700 "$NBD_ROOT_RUN" || return 1
+  say "nbdroot: waiting for the transport key and an explicit handover request"
+  while [ ! -s /root/.ssh/authorized_keys ]; do sleep 1; done
+  nbd_transport_start || { say "nbdroot: transport sshd failed"; return 1; }
+  while true; do
+    while [ ! -f "$NBD_ROOT_RUN/handover" ]; do sleep 1; done
+    rm "$NBD_ROOT_RUN/handover" || return 1
+    nbd_root_owned=no
+    if nbd_root_prepare; then
+      say "nbdroot: verified read-only root and UFS guard, handing off to systemd"
+      if nbd_root_move_mounts; then
+        exec switch_root "$NBD_ROOT" /usr/lib/systemd/systemd --unit=omamobile-nbd-root.target
+      fi
+    fi
+    if [ "$nbd_root_owned" = yes ]; then nbd_root_cleanup; fi
+    say "nbdroot: handover refused, still in rescue"
+  done
+}

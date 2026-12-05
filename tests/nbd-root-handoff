@@ -1,0 +1,70 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline checks for the local Rango handover, using a scratch root and
+# stand-in mounts. The storage-guard test covers the block device policy.
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+source initramfs/nbd-root
+t=$(mktemp -d)
+trap 'rm -rf -- "$t"' EXIT
+NBD_ROOT=$t/root
+
+cp() {
+  if [[ $1 == -p && $2 == /lib/omamobile/nbd-root-ready ]]; then
+    command cp -p initramfs/nbd-root-ready "$3"
+  else
+    command cp "$@"
+  fi
+}
+nbd_root_units
+units=$NBD_ROOT/etc/systemd/system
+for unit in NetworkManager.service systemd-networkd.service sshd.service \
+  systemd-firstboot.service omamobile-firstboot.service powervr-bind.service \
+  omamobile-modem.service omamobile-boot-success.service; do
+  [[ $(readlink "$units/$unit") == /dev/null ]]
+done
+grep -qx 'Requires=omamobile-nbd-root-ready.service' "$units/omamobile-nbd-root.target"
+grep -qx 'DefaultDependencies=no' "$units/omamobile-nbd-root.target"
+grep -qx 'DefaultDependencies=no' "$units/omamobile-nbd-root-ready.service"
+cmp "$NBD_ROOT/usr/local/lib/omamobile-nbd-root-ready" initramfs/nbd-root-ready
+echo 'ok - the handover target masks networking, firstboot, hardware and slot marking'
+
+fail_move=/sys
+mount() {
+  printf '%s\n' "$*" >> "$t/mounts"
+  [[ $1 != --move || $2 != "$fail_move" ]]
+}
+if nbd_root_move_mounts; then
+  echo 'a failed mount move must refuse handover' >&2
+  exit 1
+fi
+cat > "$t/expected" <<EOF
+--make-rprivate /
+--move /dev $NBD_ROOT/dev
+--move /proc $NBD_ROOT/proc
+--move /sys $NBD_ROOT/sys
+--move $NBD_ROOT/proc /proc
+--move $NBD_ROOT/dev /dev
+EOF
+diff -u "$t/expected" "$t/mounts"
+echo 'ok - a partial mount move is rolled back in reverse order'
+
+fail_move=
+: > "$t/mounts"
+nbd_root_move_mounts
+cat > "$t/expected" <<EOF
+--make-rprivate /
+--move /dev $NBD_ROOT/dev
+--move /proc $NBD_ROOT/proc
+--move /sys $NBD_ROOT/sys
+--move /run $NBD_ROOT/run
+EOF
+diff -u "$t/expected" "$t/mounts"
+echo 'ok - a successful handover moves /run and keeps the transport tree'
+
+if DEVICE=rango OMAMOBILE_NBDROOT=yes bin/omamobile initramfs --release > "$t/release" 2>&1; then
+  echo 'a release initramfs must refuse NBD root' >&2
+  exit 1
+fi
+grep -Fq 'OMAMOBILE_NBDROOT is for local bring-up only' "$t/release"
+echo 'ok - the release build refuses local NBD root'

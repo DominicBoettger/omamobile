@@ -134,6 +134,7 @@ grep -cx 'root/\.ssh/authorized_keys' <<<"$list" >/dev/null && die "$initramfs c
 grep -cE '^etc/dropbear/dropbear_.*_host_key$' <<<"$list" >/dev/null && die "$initramfs carries dropbear host keys: build it with --release"
 # Development boot policies: only what --release packs passes at these paths
 grep -cx 'etc/omamobile-nfsroot' <<<"$list" >/dev/null && die "$initramfs carries etc/omamobile-nfsroot (OMAMOBILE_NFSROOT, bring-up only): build it with --release"
+grep -cx 'etc/omamobile-nbdroot' <<<"$list" >/dev/null && die "$initramfs carries etc/omamobile-nbdroot (OMAMOBILE_NBDROOT, bring-up only): build it with --release"
 grep -cx 'etc/omamobile-root-mode' <<<"$list" >/dev/null && die "$initramfs carries a root mode (INITRAMFS_ROOT_MODE, bring-up only): build it with --release"
 usbs=$(grep -cx 'etc/omamobile-usb-recovery' <<<"$list") || true
 usb=yes
