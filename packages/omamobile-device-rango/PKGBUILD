@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-device-rango
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=2
+pkgrel=3
 pkgdesc="Omamobile support for the Google Pixel 10 Pro Fold (rango): dual-panel Hyprland session, Hall/lid state helper, PowerVR GPU firmware bind fallback, and kernel module autoloading"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
+backup=(etc/pacman.d/omamobile-mirrorlist)
 depends=(bash python systemd omamobile-keyring)
 optdepends=(
   'bluez-utils: btmgmt tool for bootloader Bluetooth address provisioning'

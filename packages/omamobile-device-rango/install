@@ -16,6 +16,7 @@ install -d \
   "$destination/usr/lib/systemd/system/earwig.service.d" \
   "$destination/usr/lib/systemd/system/multi-user.target.wants"
 
+install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"
 install -m755 bin/omamobile-bt-addr "$destination/usr/bin/omamobile-bt-addr"
 install -m755 bin/omamobile-bt-coex "$destination/usr/bin/omamobile-bt-coex"
 install -m755 bin/omamobile-wlan-mac "$destination/usr/bin/omamobile-wlan-mac"
