@@ -73,7 +73,7 @@ PROFILE_CONF=${OMAMOBILE_VENDOR_PROFILES:-$LIB/profiles}/$PROFILE.conf
 # Defaults a profile may override.
 IMAGE=$LIB/$PROFILE/root
 STATE=/var/lib/omamobile-vendor/$PROFILE
-PROPS_EXTRA=$LIB/$PROFILE/props.conf
+PROPS_EXTRA=${OMAMOBILE_VENDOR_PROFILE_PROPS:-$LIB/$PROFILE/props.conf}
 BINDER=no
 NO_SERVICES=""
 PREFLIGHT_SAFE=no
