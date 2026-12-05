@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Stage and verify Rango-only modem config from private local evidence.
+
+This tool never connects to a phone, writes a device, starts a daemon, or
+handles modem NV images beyond checking their local hashes. Run it on t3 after
+a fresh read-only Rango NV backup and a private capture of /proc/bootconfig.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import tempfile
+
+EXPECTED_NV = (
+    "efs.img",
+    "efs_backup.img",
+    "modem_userdata.img",
+    "persist.img",
+    "modem_a.img",
+    "modem_b.img",
+)
+PROP_KEYS = ("ro.boot.cdt_hwid", "persist.vendor.modem.cdt_hwid")
+CDT_RE = re.compile(
+    r"0[xX]([0-9a-fA-F]{4})([0-9a-fA-F]{2})([0-9a-fA-F]{2})"
+    r"([0-9a-fA-F]{4})([0-9a-fA-F]{2})([0-9a-fA-F]{2})"
+    r"([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{4})([0-9a-fA-F]{8})"
+)
+SLOT_RE = re.compile(r'^"(_[ab])"$')
+FILE_RE = re.compile(r"^([0-9a-f]{64})  ([A-Za-z0-9._/-]+)$")
+OUTPUT_FILES = (
+    "etc/omamobile/modem-nv.sha256",
+    "var/lib/omamobile-vendor/modem/props.conf",
+)
+
+
+class ProvisionError(Exception):
+    pass
+
+
+def fail(message: str) -> None:
+    raise ProvisionError(message)
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def read_bootconfig(path: Path) -> tuple[str, str]:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError):
+        fail("cannot read the private bootconfig capture")
+    values: dict[str, list[str]] = {"cdt": [], "slot": []}
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("androidboot.cdt_hwid"):
+            match = re.fullmatch(r'androidboot\.cdt_hwid\s*=\s*"([^"]*)"', stripped)
+            if not match:
+                fail("androidboot.cdt_hwid has an invalid bootconfig form")
+            values["cdt"].append(match.group(1))
+        if stripped.startswith("androidboot.slot_suffix"):
+            match = re.fullmatch(r'androidboot\.slot_suffix\s*=\s*"([^"]*)"', stripped)
+            if not match:
+                fail("androidboot.slot_suffix has an invalid bootconfig form")
+            values["slot"].append(match.group(1))
+    if len(values["cdt"]) != 1 or not values["cdt"][0]:
+        fail("bootconfig must contain exactly one nonempty androidboot.cdt_hwid")
+    if values["slot"] != ["_b"]:
+        fail("bootconfig must identify the active Rango system slot as _b")
+    cdt = values["cdt"][0]
+    match = CDT_RE.fullmatch(cdt)
+    if not match:
+        fail("CDT hardware id must contain all ten stock fields")
+    platform, product, stage = (int(match.group(i), 16) for i in (1, 2, 3))
+    if not platform or not product or not stage:
+        fail("CDT platform, product and stage must be nonzero")
+    return cdt, "_b"
+
+
+def parse_nv_sums(path: Path) -> dict[str, str]:
+    try:
+        lines = path.read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeError):
+        fail("cannot read the private NV backup SHA256SUMS")
+    result: dict[str, str] = {}
+    for line in lines:
+        if not line:
+            continue
+        match = FILE_RE.fullmatch(line)
+        if not match:
+            fail("NV backup SHA256SUMS contains a malformed line")
+        digest, name = match.groups()
+        if name in EXPECTED_NV:
+            if name in result:
+                fail("NV backup SHA256SUMS contains a duplicate modem input")
+            result[name] = digest
+    missing = [name for name in EXPECTED_NV if name not in result]
+    if missing:
+        fail("NV backup SHA256SUMS is missing one or more required modem inputs")
+    return result
+
+
+def verify_nv_backup(directory: Path) -> dict[str, str]:
+    if directory.is_symlink() or not directory.is_dir():
+        fail("NV backup path is not a real directory")
+    metadata = directory / "NV-BACKUP"
+    partitions = directory / "partitions.txt"
+    try:
+        meta_lines = metadata.read_text(encoding="utf-8").splitlines()
+        part_lines = partitions.read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeError):
+        fail("NV backup is missing its Rango metadata or partition evidence")
+    if meta_lines.count("device: rango") != 1:
+        fail("NV backup metadata does not identify this backup as Rango")
+    sums = parse_nv_sums(directory / "SHA256SUMS")
+    part_records: dict[str, list[str]] = {}
+    for line in part_lines:
+        words = line.split()
+        if words and words[0] in {name[:-4] for name in EXPECTED_NV}:
+            part_records.setdefault(words[0], []).append(line)
+    for filename in EXPECTED_NV:
+        name = filename[:-4]
+        if len(part_records.get(name, [])) != 1:
+            fail("NV backup partition evidence is missing or duplicated")
+        record = part_records[name][0].split()
+        if "ro=1" not in record or "mounted=0" not in record:
+            fail("NV backup was not captured from a read-only, unmounted partition")
+        image = directory / filename
+        if image.is_symlink() or not image.is_file():
+            fail("NV backup is missing a regular modem input image")
+        if sha256(image) != sums[filename]:
+            fail("an NV backup image does not match its SHA256SUMS entry")
+    return sums
+
+
+def parse_props(path: Path) -> str:
+    try:
+        lines = path.read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeError):
+        fail("cannot read the staged Rango modem props file")
+    parsed: dict[str, list[str]] = {key: [] for key in PROP_KEYS}
+    for line in lines:
+        if "=" not in line:
+            fail("the staged modem props file has an invalid line")
+        key, value = line.split("=", 1)
+        if key not in parsed:
+            fail("the staged modem props file contains an unexpected property")
+        parsed[key].append(value)
+    if any(len(parsed[key]) != 1 for key in PROP_KEYS):
+        fail("the staged modem props file must contain each CDT property once")
+    if parsed[PROP_KEYS[0]][0] != parsed[PROP_KEYS[1]][0]:
+        fail("the staged ro and persist CDT properties differ")
+    value = parsed[PROP_KEYS[0]][0]
+    match = CDT_RE.fullmatch(value)
+    if not match:
+        fail("the staged CDT hardware id must contain all ten stock fields")
+    if any(int(match.group(i), 16) == 0 for i in (1, 2, 3)):
+        fail("staged CDT platform, product and stage must be nonzero")
+    return value
+
+
+def read_output_sums(directory: Path) -> dict[str, str]:
+    path = directory / "SHA256SUMS"
+    try:
+        lines = path.read_text(encoding="ascii").splitlines()
+    except (OSError, UnicodeError):
+        fail("staging directory is missing its SHA256SUMS")
+    result: dict[str, str] = {}
+    for line in lines:
+        match = FILE_RE.fullmatch(line)
+        if not match:
+            fail("staging SHA256SUMS contains a malformed line")
+        digest, name = match.groups()
+        if name not in OUTPUT_FILES or name in result:
+            fail("staging SHA256SUMS has an unexpected or duplicate entry")
+        result[name] = digest
+    if tuple(result) != OUTPUT_FILES:
+        fail("staging SHA256SUMS must list the two Rango modem files in canonical order")
+    return result
+
+
+def verify_stage(directory: Path, bootconfig: Path | None = None,
+                 backup: Path | None = None) -> None:
+    if directory.is_symlink() or not directory.is_dir():
+        fail("staging path is not a real directory")
+    expected_paths = {"SHA256SUMS", *OUTPUT_FILES}
+    found = {str(path.relative_to(directory)) for path in directory.rglob("*") if path.is_file()}
+    if found != expected_paths:
+        fail("staging directory contains missing or unexpected files")
+    for path in directory.rglob("*"):
+        if path.is_symlink():
+            fail("staging directory contains a symlink")
+    sums = read_output_sums(directory)
+    for name in OUTPUT_FILES:
+        path = directory / name
+        if sha256(path) != sums[name]:
+            fail("a staged modem file does not match the staging SHA256SUMS")
+    props_path = directory / OUTPUT_FILES[1]
+    nv_path = directory / OUTPUT_FILES[0]
+    if stat.S_IMODE(props_path.stat().st_mode) != 0o600:
+        fail("staged props.conf must have mode 0600")
+    if stat.S_IMODE(nv_path.stat().st_mode) != 0o600:
+        fail("staged modem-nv.sha256 must have mode 0600")
+    cdt = parse_props(props_path)
+    nv_sums = parse_nv_sums(nv_path)
+    if bootconfig is not None:
+        boot_cdt, _ = read_bootconfig(bootconfig)
+        if cdt != boot_cdt:
+            fail("staged CDT properties do not match the current bootconfig")
+    if backup is not None:
+        backup_sums = verify_nv_backup(backup)
+        if nv_sums != {name: backup_sums[name] for name in EXPECTED_NV}:
+            fail("staged modem checksums do not match the Rango NV backup")
+
+
+def stage(bootconfig: Path, backup: Path, output: Path) -> None:
+    cdt, _ = read_bootconfig(bootconfig)
+    nv_sums = verify_nv_backup(backup)
+    if output.exists() or output.is_symlink():
+        fail("output path already exists; choose a new private staging directory")
+    parent = output.parent.resolve(strict=True)
+    backup_real = backup.resolve(strict=True)
+    if os.path.commonpath((str(parent), str(backup_real))) == str(backup_real):
+        fail("staging output must be outside the private NV backup directory")
+    temp = Path(tempfile.mkdtemp(prefix=".rango-modem-provision-", dir=parent))
+    try:
+        os.chmod(temp, 0o700)
+        props_path = temp / OUTPUT_FILES[1]
+        nv_path = temp / OUTPUT_FILES[0]
+        props_path.parent.mkdir(parents=True, mode=0o700)
+        nv_path.parent.mkdir(parents=True, mode=0o700)
+        props_path.write_text(
+            f"{PROP_KEYS[0]}={cdt}\n{PROP_KEYS[1]}={cdt}\n", encoding="ascii")
+        nv_path.write_text(
+            "".join(f"{nv_sums[name]}  {name}\n" for name in EXPECTED_NV),
+            encoding="ascii")
+        os.chmod(props_path, 0o600)
+        os.chmod(nv_path, 0o600)
+        (temp / "SHA256SUMS").write_text(
+            "".join(f"{sha256(temp / name)}  {name}\n" for name in OUTPUT_FILES),
+            encoding="ascii")
+        os.chmod(temp / "SHA256SUMS", 0o600)
+        verify_stage(temp, bootconfig, backup)
+        os.rename(temp, output)
+    except Exception:
+        shutil.rmtree(temp, ignore_errors=True)
+        raise
+
+
+def parser() -> argparse.ArgumentParser:
+    result = argparse.ArgumentParser(
+        description="Stage Rango modem properties and NV checksums from private local evidence; never contacts a phone.")
+    sub = result.add_subparsers(dest="command", required=True)
+    stage_parser = sub.add_parser("stage", help="create a private two-file staging directory")
+    stage_parser.add_argument("--bootconfig", type=Path, required=True,
+                              help="private current /proc/bootconfig capture from t3")
+    stage_parser.add_argument("--nv-backup", type=Path, required=True,
+                              help="fresh verified tools/nv-backup -d rango directory")
+    stage_parser.add_argument("--out", type=Path, required=True,
+                              help="new private staging directory; it must not already exist")
+    verify_parser = sub.add_parser("verify", help="verify staged or read-back provisioning files")
+    verify_parser.add_argument("directory", type=Path)
+    verify_parser.add_argument("--bootconfig", type=Path,
+                               help="compare the CDT properties with a private bootconfig capture")
+    verify_parser.add_argument("--nv-backup", type=Path,
+                               help="compare all six staged checksums with the private backup")
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parser().parse_args(argv)
+    try:
+        if args.command == "stage":
+            stage(args.bootconfig, args.nv_backup, args.out)
+            print("Rango modem provisioning staged and verified locally; no device contacted")
+        else:
+            if (args.bootconfig is None) != (args.nv_backup is None):
+                fail("verify requires both --bootconfig and --nv-backup, or neither")
+            verify_stage(args.directory, args.bootconfig, args.nv_backup)
+            print("Rango modem provisioning files verified; no device contacted")
+    except ProvisionError as exc:
+        print(f"rango-modem-provision: {exc}", file=sys.stderr)
+        return 1
+    except OSError:
+        print("rango-modem-provision: local staging I/O failed", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
