@@ -47,6 +47,7 @@ EARPIECE_COMMAND = 'omamobile-speaker-protection'
 EARPIECE_UNIT = '/usr/lib/systemd/system/omamobile-earpiece@.service'
 
 TEGU_CARD = 'google,tegu-aoc-snd-card'
+LGA_CARD = 'lga-aoc-audio'
 # tas2x20_dvc_table in include/sound/tas2x20-tlv.h: index 220 is unity,
 # index 180 is -20 dB. Use the index, not the control's misleading dB TLV.
 TEGU_GAIN = '180'
@@ -81,6 +82,17 @@ def is_tegu_card(card):
     return False
 
 
+def is_lga_card(card):
+    try:
+        for line in Path('/proc/asound/cards').read_text().splitlines():
+            match = re.match(r'\s*(\d+)\s+\[([^]]+)\]:\s*(.*)', line)
+            if match and int(match[1]) == card:
+                return LGA_CARD in (match[2] + ' ' + match[3]).lower()
+    except OSError:
+        pass
+    return False
+
+
 def aoc_card(setting='auto'):
     """The AoC card's index: the configured one, the card whose ALSA id or
     name mentions the AoC (/proc/asound/cards), or None for "none" (calls
@@ -106,7 +118,7 @@ class VoiceAudio:
     # without earpiece mode (no service installed, or [audio] earpiece = no)
     earpiece_cmd = None
 
-    def __init__(self, *, mic_boost_db=6, card=None, earpiece=True):
+    def __init__(self, *, mic_boost_db=6, card=None, earpiece=True, sink=''):
         if mic_boost_db not in (0, 6):
             raise ValueError('unsupported voice microphone boost')
         self.mic_boost_db = mic_boost_db
@@ -114,9 +126,14 @@ class VoiceAudio:
         if card is not None:
             self.card = card
         self.tegu = is_tegu_card(self.card)
+        self.lga = is_lga_card(self.card)
+        self.sink = sink.strip().lower()
         if self.tegu:
             # The protection service's earpiece mode is the 7 Pro's CS35L41
             # route; the 9a's TAS2572 route sets its own gains.
+            self.earpiece_cmd = None
+        if self.lga:
+            # Rango's internal CS35L43 path isn't ported or gain-protected yet.
             self.earpiece_cmd = None
         self.saved = []
         self.pcms = []
@@ -126,7 +143,7 @@ class VoiceAudio:
                                                C.c_uint, C.c_uint, C.c_int, C.c_uint]
         for name in ('snd_pcm_prepare', 'snd_pcm_start', 'snd_pcm_drop', 'snd_pcm_close', 'snd_pcm_state'):
             getattr(self.alsa, name).argtypes = [C.c_void_p]
-        if self.tegu:
+        if self.tegu or self.lga:
             self.alsa.snd_pcm_hw_params_malloc.argtypes = [C.POINTER(C.c_void_p)]
             self.alsa.snd_pcm_hw_params_free.argtypes = [C.c_void_p]
             for name in ('snd_pcm_hw_params_any', 'snd_pcm_hw_params'):
@@ -192,6 +209,8 @@ class VoiceAudio:
     def __enter__(self):
         if getattr(self, 'tegu', False):
             return self.tegu_enter()
+        if getattr(self, 'lga', False):
+            return self.lga_enter()
         if self.earpiece_cmd:
             self.earpiece(True)
         try:
@@ -237,13 +256,62 @@ class VoiceAudio:
             self.__exit__(None, None, None)
             raise
 
+    def lga_enter(self):
+        """Use Rango's data-less modem PCMs and only an explicit external sink."""
+        sink = {'bt': 'Bluetooth', 'usb': 'USB'}.get(self.sink)
+        if sink is None:
+            raise AudioRefused('Rango call audio refused: set [audio] sink to bt or usb')
+
+        names = ('Voice Call Audio Enable', 'Voice Call Mic Source', 'Voice Call Sink')
+        self.saved = [(name, self.mixer_value(name)) for name in names]
+        try:
+            route = (('Voice Call Sink', sink, (sink,)),
+                     ('Voice Call Mic Source', 'Builtin_MIC', ('Builtin_MIC',)),
+                     # ALSA reports this bool as "on" after accepting cset 1.
+                     ('Voice Call Audio Enable', '1', ('1', 'on')))
+            for name, value, accepted in route:
+                self.mixer('cset', name, value)
+                try:
+                    actual = self.mixer_value(name)
+                except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+                    raise AudioRefused('Rango call audio refused: '+name+' read-back unavailable') from error
+                if actual not in accepted:
+                    raise AudioRefused('Rango call audio refused: '+name+' read-back mismatch')
+
+            # Capture must be prepared before playback sends MODEM_START.
+            # Each PCM's one prepare moves ALSA from SETUP to PREPARED;
+            # playback prepare also sends the modem route command.
+            for device, direction in ((11, 1), (4, 0)):
+                pcm = C.c_void_p()
+                self.check(self.alsa.snd_pcm_open(C.byref(pcm),
+                                                  f'hw:{self.card},{device}'.encode(),
+                                                  direction, 0), 'open')
+                self.pcms.append(pcm)
+                self.voice_pcm_params(pcm)
+                self.check(self.alsa.snd_pcm_start(pcm), 'start')
+            print('Rango AoC voice PCMs prepared with '+self.sink+' sink', flush=True)
+            return self
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
+
     def mixer_value(self, name):
-        match = re.search(r'^\s*: values=([0-9,\-]+|on|off)$', self.mixer('cget', name), re.M)
+        output = self.mixer('cget', name)
+        match = re.search(r'^[ \t]*: values=([^\r\n]+)$', output, re.M)
         if match is None:
             raise RuntimeError('voice mixer state unavailable: ' + name)
-        return match[1]
+        value = match[1].strip()
+        if re.search(r'^\s*; type=ENUMERATED,', output, re.M):
+            # amixer cget reports an ALSA enum index and lists the item names
+            # separately. Use the same names that cset accepts for restore.
+            items = dict(re.findall(r"^[ \t]*; Item #(\d+) '([^'\r\n]+)'[ \t]*$",
+                                    output, re.M))
+            if value not in items:
+                raise RuntimeError('voice mixer enum index unavailable: ' + name)
+            return items[value]
+        return value
 
-    def tegu_params(self, pcm):
+    def voice_pcm_params(self, pcm):
         params = C.c_void_p()
         self.check(self.alsa.snd_pcm_hw_params_malloc(C.byref(params)), 'params allocation')
         try:
@@ -254,11 +322,14 @@ class VoiceAudio:
                     ('period_size', 80, 0), ('periods', 2, 0)):
                 args = (pcm, params, value) + (() if direction is None else (direction,))
                 self.check(getattr(self.alsa, 'snd_pcm_hw_params_set_' + name)(*args), name)
-            # hw_params prepares automatically. Never prepare a second time:
-            # preparing EP5 sends TELEPHONY_MODEM_START to the AoC.
+            # hw_params leaves the stream in SETUP. Prepare explicitly: this
+            # invokes the driver's route setup once, while preserving the
+            # stop_threshold=boundary value set in its prepare callback.
             self.check(self.alsa.snd_pcm_hw_params(pcm, params), 'params')
             if self.alsa.snd_pcm_state(pcm) != 2:
-                raise RuntimeError('voice PCM was not prepared by hardware parameters')
+                self.check(self.alsa.snd_pcm_prepare(pcm), 'prepare')
+            if self.alsa.snd_pcm_state(pcm) != 2:
+                raise RuntimeError('voice PCM did not reach PREPARED state')
         finally:
             self.alsa.snd_pcm_hw_params_free(params)
 
@@ -281,7 +352,7 @@ class VoiceAudio:
                 self.check(self.alsa.snd_pcm_open(C.byref(pcm), f'hw:{self.card},{device}'.encode(),
                                                direction, 0), 'open')
                 self.pcms.append(pcm)
-                self.tegu_params(pcm)
+                self.voice_pcm_params(pcm)
                 self.check(self.alsa.snd_pcm_start(pcm), 'start')
             # The codec profile resets gain at playback start. These must
             # happen afterwards, while the modem downlink remains muted.

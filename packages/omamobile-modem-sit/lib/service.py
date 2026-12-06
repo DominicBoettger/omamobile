@@ -321,6 +321,7 @@ class Service:
         self.net = dict(reg='unknown', rat='', operator='', plmn='')
         self.last_registration = None
         self.signal = 0
+        self.rsrp_dbm = None
         # The carrier profile: the configured manifest ID ('' off), whether
         # the one reply went out, and the modem's 0x4601 (status, cause).
         self.manifest_setting = self.settings['network'].get('carrier_manifest', '').strip()
@@ -382,7 +383,8 @@ class Service:
             # in the status's audio error, as with [audio] card = none.
             try:
                 self.audio = VoiceAudio(mic_boost_db=audio.getint('mic_boost_db', 6), card=card,
-                                        earpiece=audio.getboolean('earpiece', True))
+                                        earpiece=audio.getboolean('earpiece', True),
+                                        sink=audio.get('sink', ''))
                 self.audio.__enter__()
             except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
                 self.audio = None
@@ -498,9 +500,11 @@ class Service:
                 self.publish()
         elif ident == 0x0906:
             # IND_SIGNAL_STRENGTH, every second or two: publish on a change only.
-            signal = signal_percent(lte_rsrp(packet[8:]))
-            if signal != self.signal:
+            rsrp_dbm = lte_rsrp(packet[8:])
+            signal = signal_percent(rsrp_dbm)
+            if signal != self.signal or rsrp_dbm != self.rsrp_dbm:
                 self.signal = signal
+                self.rsrp_dbm = rsrp_dbm
                 self.publish()
         elif ident == 0x4601:
             # OEM_IND_CARRIER_CONFIG_STATUS: codes only.
@@ -781,7 +785,9 @@ class Service:
                      operator=self.net['operator'] or self.net['plmn'],
                      plmn=self.net['plmn'], operator_name=self.net['operator'],
                      voice=voice, sms=sms, data=data,
-                     signal=self.signal if self.net['reg'] in ('home', 'roaming') else 0, audio=True,
+                     signal=self.signal if self.net['reg'] in ('home', 'roaming') else 0,
+                     rsrp_dbm=self.rsrp_dbm if self.net['reg'] in ('home', 'roaming') else None,
+                     audio=True,
                      radio=self.radio, sim=dict(self.sim),
                      ims='registered' if voice or sms else self.ims_state,
                      apn=dict(self.apn), data_available=self.apn.get('source') != 'none',

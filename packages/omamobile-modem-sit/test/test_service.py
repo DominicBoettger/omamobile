@@ -295,8 +295,12 @@ class ServiceTests(unittest.TestCase):
         self.service.net['reg'] = 'home'
         self.service.event(self.signal_packet(4, 92))
         self.assertEqual(self.service.status()['modem']['signal'], 50)
+        self.assertEqual(self.service.status()['modem']['rsrp_dbm'], -92)
+        public = json.loads((self.root/'state.json').read_text())
+        self.assertEqual(public['modem']['rsrp_dbm'], -92)
         self.service.net['reg'] = 'not-registered'
         self.assertEqual(self.service.status()['modem']['signal'], 0)
+        self.assertIsNone(self.service.status()['modem']['rsrp_dbm'])
 
     def test_network_state_indication_brings_the_poll_forward(self):
         import time

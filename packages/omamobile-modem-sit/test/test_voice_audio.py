@@ -223,6 +223,19 @@ class CallAudioDefaultTests(unittest.TestCase):
             # MODEM-PLAN M6: the 7 Pro follows the screen by default.
             self.assertTrue(paths.config(self.PACKAGED)['control'].getboolean('follow_screen'))
 
+    def test_rango_ships_aoc_selection_but_no_assumed_sink_or_wake_policy(self):
+        rango = os.path.join(os.path.dirname(__file__), '..', '..', 'omamobile-device-rango', 'vendor',
+                             'omamobile', 'modem-sit.conf.d', '50-rango.conf')
+        if not os.path.exists(rango):
+            self.skipTest('Rango device package is not in this checkout')
+        directory = tempfile.mkdtemp(dir=env.TMP)
+        shutil.copy(rango, directory)
+        with patch.object(paths, 'DEVICE_DEFAULTS', paths.Path(directory)):
+            settings = paths.config(self.PACKAGED)
+            self.assertEqual(settings['audio']['card'], 'auto')
+            self.assertEqual(settings['audio']['sink'], '')
+            self.assertFalse(settings['control'].getboolean('follow_screen'))
+
     def test_follow_screen_is_off_without_a_device_default(self):
         with self.device_defaults(None):
             self.assertFalse(paths.config(self.PACKAGED)['control'].getboolean('follow_screen'))
@@ -256,6 +269,212 @@ class CallAudioDefaultTests(unittest.TestCase):
             self.assertFalse(voice_audio.is_tegu_card(3))
         with patch.object(voice_audio.Path, 'read_text', side_effect=OSError):
             self.assertFalse(voice_audio.is_tegu_card(3))
+
+    def test_rango_detection_uses_the_selected_laguna_card(self):
+        cards = (' 0 [Headset]: USB-Audio - Generic USB Headset\n'
+                 ' 6 [laguna  ]: ASoC - lga-aoc-audio\n')
+        with patch.object(voice_audio.Path, 'read_text', return_value=cards):
+            self.assertTrue(voice_audio.is_lga_card(6))
+            self.assertFalse(voice_audio.is_lga_card(0))
+        with patch.object(voice_audio.Path, 'read_text', side_effect=OSError):
+            self.assertFalse(voice_audio.is_lga_card(6))
+
+
+class RangoAudioTests(unittest.TestCase):
+    def fixture(self, *, sink='usb', fail_params=None, fail_start=None, fail_mixer=None,
+                fail_readback=None, bool_readback='1', native_enums=False):
+        controls = {'Voice Call Sink': 'Bluetooth',
+                    'Voice Call Mic Source': 'Builtin_MIC',
+                    'Voice Call Audio Enable': '0'}
+        original = dict(controls)
+        events = []
+
+        class Alsa:
+            def __init__(self):
+                self.opened = 0
+                self.states = {}
+                self.params = {}
+                self.closed = []
+
+            def snd_pcm_open(self, pointer, device, direction, mode):
+                self.opened += 1
+                pointer._obj.value = self.opened
+                self.states[self.opened] = 0
+                self.params[self.opened] = {}
+                events.append(('open', device, direction))
+                return 0
+
+            def snd_pcm_hw_params_malloc(self, pointer):
+                pointer._obj.value = 100
+                return 0
+
+            def snd_pcm_hw_params_free(self, params):
+                events.append(('free_params', params.value))
+
+            def snd_pcm_hw_params_any(self, pcm, params):
+                return 0
+
+            def __getattr__(self, name):
+                if not name.startswith('snd_pcm_hw_params_set_'):
+                    raise AttributeError(name)
+                def setter(pcm, params, value, *direction):
+                    self.params[pcm.value][name.removeprefix('snd_pcm_hw_params_set_')] = (
+                        value, direction)
+                    return 0
+                return setter
+
+            def snd_pcm_hw_params(self, pcm, params):
+                events.append(('hw_params', pcm.value))
+                return -5 if fail_params == pcm.value else 0
+
+            def snd_pcm_state(self, pcm):
+                return self.states[pcm.value]
+
+            def snd_pcm_prepare(self, pcm):
+                events.append(('prepare', pcm.value))
+                self.states[pcm.value] = 2
+                return 0
+
+            def snd_pcm_start(self, pcm):
+                events.append(('start', pcm.value))
+                if fail_start == pcm.value:
+                    return -5
+                self.states[pcm.value] = 3
+                return 0
+
+            def snd_pcm_drop(self, pcm):
+                events.append(('drop', pcm.value))
+                return 0
+
+            def snd_pcm_close(self, pcm):
+                events.append(('close', pcm.value))
+                self.closed.append(pcm.value)
+                return 0
+
+        audio = VoiceAudio.__new__(VoiceAudio)
+        audio.card = 6
+        audio.tegu = False
+        audio.lga = True
+        audio.sink = sink
+        audio.saved = []
+        audio.pcms = []
+        audio.alsa = Alsa()
+
+        def mixer(action, name, value=None):
+            events.append((action, name, value))
+            if action == 'cget':
+                if fail_readback == name and any(e[0] == 'cset' and e[1] == name for e in events):
+                    return '  : values=unavailable\n'
+                if name == 'Voice Call Audio Enable' and bool_readback == 'on' and any(
+                        e[0] == 'cset' and e[1] == name for e in events):
+                    return '  : values=on\n'
+                if fail_readback == 'mismatch:' + name and any(
+                        e[0] == 'cset' and e[1] == name for e in events):
+                    return '  : values=wrong\n'
+                if native_enums and name in ('Voice Call Mic Source', 'Voice Call Sink'):
+                    items = (('Bluetooth', 'USB', 'Disabled') if name == 'Voice Call Sink'
+                             else ('Default', 'Builtin_MIC', 'USB_MIC', 'BT_MIC', 'IN_CALL_MUSIC'))
+                    return (f'; type=ENUMERATED,access=rw------,values=1,items={len(items)}\n'
+                            + ''.join(f"; Item #{index} '{item}'\n"
+                                      for index, item in enumerate(items))
+                            + f': values={items.index(controls[name])}\n')
+                return '  : values=' + controls[name] + '\n'
+            if name == fail_mixer:
+                raise RuntimeError('mixer failed: ' + name)
+            controls[name] = value
+            return ''
+
+        audio.mixer = mixer
+        return audio, events, controls, original
+
+    def test_sink_enum_strings_are_read_and_both_pcm_directions_start(self):
+        for sink, expected in (('usb', 'USB'), ('bt', 'Bluetooth')):
+            with self.subTest(sink=sink):
+                audio, events, controls, original = self.fixture(sink=sink)
+                with audio:
+                    self.assertEqual(controls['Voice Call Sink'], expected)
+                    self.assertEqual(controls['Voice Call Mic Source'], 'Builtin_MIC')
+                    self.assertEqual(controls['Voice Call Audio Enable'], '1')
+                    self.assertEqual([e for e in events if e[0] == 'open'],
+                                     [('open', b'hw:6,11', 1), ('open', b'hw:6,4', 0)])
+                    self.assertEqual([e for e in events if e[0] == 'start'],
+                                     [('start', 1), ('start', 2)])
+                    expected_params = {'access': (3, ()), 'format': (2, ()),
+                                       'channels': (1, ()), 'rate_resample': (0, ()),
+                                       'rate': (8000, (0,)), 'period_size': (80, (0,)),
+                                       'periods': (2, (0,))}
+                    self.assertEqual(audio.alsa.params, {1: expected_params, 2: expected_params})
+                self.assertEqual(audio.alsa.closed, [2, 1])
+                self.assertEqual(controls, original)
+                self.assertFalse(audio.saved or audio.pcms)
+
+    def test_boolean_route_readback_accepts_alsa_on_label(self):
+        audio, events, controls, original = self.fixture(bool_readback='on')
+        with audio:
+            self.assertEqual(audio.alsa.opened, 2)
+
+    def test_native_amixer_indices_allow_start_and_restore_original_item(self):
+        audio, events, controls, _ = self.fixture(native_enums=True, bool_readback='on')
+        controls['Voice Call Mic Source'] = 'BT_MIC'
+        original = dict(controls)
+        with audio:
+            self.assertEqual(controls['Voice Call Mic Source'], 'Builtin_MIC')
+            self.assertEqual(controls['Voice Call Sink'], 'USB')
+            self.assertEqual(audio.alsa.opened, 2)
+        self.assertEqual(controls, original)
+
+    def test_native_amixer_unknown_index_refuses_before_writing_controls(self):
+        audio, events, controls, original = self.fixture(native_enums=True)
+        original_mixer = audio.mixer
+
+        def mixer(action, name, value=None):
+            result = original_mixer(action, name, value)
+            if action == 'cget' and name == 'Voice Call Sink':
+                return result.replace(': values=0', ': values=7')
+            return result
+
+        audio.mixer = mixer
+        with self.assertRaisesRegex(RuntimeError, 'enum index unavailable'):
+            audio.__enter__()
+        self.assertFalse(any(event[0] == 'cset' for event in events))
+        self.assertEqual(controls, original)
+
+    def test_unknown_sink_refuses_before_writing_controls_or_opening_pcms(self):
+        audio, events, controls, original = self.fixture(sink='speaker')
+        with self.assertRaisesRegex(voice_audio.AudioRefused, 'set \\[audio\\] sink'):
+            audio.__enter__()
+        self.assertFalse([e for e in events if e[0] == 'cset'])
+        self.assertEqual(audio.alsa.opened, 0)
+        self.assertEqual(controls, original)
+
+    def test_route_readback_failure_refuses_before_pcm_start_and_restores(self):
+        for failure in ('Voice Call Sink', 'mismatch:Voice Call Mic Source'):
+            with self.subTest(failure=failure):
+                audio, events, controls, original = self.fixture(sink='bt', fail_readback=failure)
+                with self.assertRaisesRegex(voice_audio.AudioRefused, 'read-back'):
+                    audio.__enter__()
+                self.assertEqual(audio.alsa.opened, 0)
+                self.assertFalse([e for e in events if e[0] in ('open', 'prepare', 'start')])
+                self.assertEqual(controls, original)
+
+    def test_missing_sink_refuses_before_writing_controls_or_opening_pcms(self):
+        audio, events, controls, original = self.fixture(sink='')
+        with self.assertRaisesRegex(voice_audio.AudioRefused, 'set \\[audio\\] sink'):
+            audio.__enter__()
+        self.assertFalse([e for e in events if e[0] == 'cset'])
+        self.assertEqual(audio.alsa.opened, 0)
+        self.assertEqual(controls, original)
+
+    def test_partial_pcm_start_failure_closes_and_restores_state(self):
+        for failure in ({'fail_params': 2}, {'fail_start': 2},
+                        {'fail_mixer': 'Voice Call Audio Enable'}):
+            with self.subTest(failure=failure):
+                audio, events, controls, original = self.fixture(**failure)
+                with self.assertRaises(RuntimeError):
+                    audio.__enter__()
+                self.assertEqual(audio.alsa.closed, list(reversed(range(1, audio.alsa.opened + 1))))
+                self.assertEqual(controls, original)
+                self.assertFalse(audio.saved or audio.pcms)
 
 
 class TeguAudioTests(unittest.TestCase):
