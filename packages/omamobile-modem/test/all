@@ -351,6 +351,7 @@ printf 'google,gs201\0' > "$m/m6/compatible"
 policy() { # policy MODE: the answer's exit code; its line in $m/m6/why
   OMAMOBILE_MODEM_SUSPEND_VERIFIED=$m/m6/verified OMAMOBILE_MODEM_SUSPEND_RUNBOOK=$m/m6/runbook \
   OMAMOBILE_MODEM_SUSPEND_ENABLE=$m/m6/enable OMAMOBILE_MODEM_SUSPEND_DISABLE=$m/m6/disable \
+  OMAMOBILE_MODEM_SYSFS=$m/m6/sys \
   OMAMOBILE_MODEM_DT_COMPATIBLE=$m/m6/compatible \
   OMAMOBILE_MODEM_LINK_MODULE=$m/m6/link.ko bash $pol "$1" 2> "$m/m6/why"
 }
@@ -378,6 +379,22 @@ rm "$m/m6/verified"
 touch "$m/m6/enable" "$m/m6/runbook"
 expect no "Rango keeps the inhibitor even with the owner's opt-in"
 grep -q "Rango's Laguna" "$m/m6/why" || fail "the sleep policy identifies the actual Laguna backend"
+m6_dt=$m/m6/sys/firmware/devicetree/base/soc
+m6_driver=$m/m6/sys/bus/platform/drivers/google-lga-pcie
+m6_rc=$m/m6/sys/devices/c500000.pcie
+mkdir -p "$m6_dt/pcie@c500000" "$m6_dt/pcie@3c500000" "$m6_driver" "$m6_rc"
+ln -s "$m6_rc" "$m6_driver/c500000.pcie"
+ln -s "$m6_dt/pcie@3c500000" "$m6_rc/of_node"
+printf '1\n' > "$m6_rc/modem_sleep_guard"
+expect no "an active guard on the wrong Rango controller does not count"
+ln -sfn "$m6_dt/pcie@c500000" "$m6_rc/of_node"
+expect yes "Rango uses the active Laguna guard with an attended opt-in"
+printf '0\n' > "$m6_rc/modem_sleep_guard"
+expect no "Rango refuses a guard without an active value"
+printf '1\n' > "$m6_rc/modem_sleep_guard"
+touch "$m/m6/disable"
+expect no "the owner opt-out also wins over an active Laguna guard"
+rm "$m/m6/disable"
 mv "$m/m6/compatible" "$m/m6/rango-compatible"
 expect no "the sleep policy refuses when it cannot read the device-tree identity"
 printf 'google,gs201\0' > "$m/m6/compatible"
