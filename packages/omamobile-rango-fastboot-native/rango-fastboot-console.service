@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Authenticated Rango Fastboot maintenance console
+DefaultDependencies=no
+ConditionPathExists=/dev/ttyGS0
+
+[Service]
+Type=exec
+UnsetEnvironment=SYSTEMD_SULOGIN_FORCE
+Environment=SUSHELL=/bin/sh
+ExecStart=/usr/bin/sulogin /dev/ttyGS0
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyGS0
+Restart=no
