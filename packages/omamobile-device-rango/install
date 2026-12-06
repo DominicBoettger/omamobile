@@ -32,6 +32,7 @@ install -m644 vendor/environment.d/55-rango-monitor-handoff.conf "$destination/u
 install -m755 bin/rango-lid-state "$destination/usr/local/bin/rango-lid-state"
 install -m644 vendor/hypr/device.lua "$destination/usr/share/omamobile/hypr/device.lua"
 install -m644 vendor/hypr/rango-monitors.lua "$destination/usr/share/omamobile/hypr/rango-monitors.lua"
+install -m644 vendor/hypr/rango-refresh.qml "$destination/usr/share/omamobile/hypr/rango-refresh.qml"
 install -m644 vendor/modules-load.d/laguna-rango.conf "$destination/etc/modules-load.d/laguna-rango.conf"
 install -m644 vendor/systemd/system/laguna-hyprland.service "$destination/usr/lib/systemd/system/laguna-hyprland.service"
 install -m644 vendor/systemd/system/omamobile-bt-addr@.service "$destination/usr/lib/systemd/system/omamobile-bt-addr@.service"

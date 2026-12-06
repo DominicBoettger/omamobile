@@ -16,3 +16,8 @@ hl.config({
     disable_splash_rendering = true,
   },
 })
+
+-- phone.lua loads this hook for both new and existing user profiles.
+if os.getenv("OMAMOBILE_RANGO_REFRESH") == "adaptive" and not rango_refresh_idle then
+  dofile("/usr/share/omamobile/hypr/rango-monitors.lua")
+end

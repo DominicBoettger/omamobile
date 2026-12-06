@@ -594,6 +594,8 @@ grep -q 'DRIVERS=="google-lga-aoc"' "$tmp/stage/usr/lib/udev/rules.d/80-omamobil
 [[ -f "$tmp/stage/usr/lib/udev/rules.d/65-laguna-powervr-pm.rules" ]]
 grep -q 'ATTR{power/autosuspend_delay_ms}="1000"' "$tmp/stage/usr/lib/udev/rules.d/65-laguna-powervr-pm.rules"
 [[ -f "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua" ]]
+[[ -f "$tmp/stage/usr/share/omamobile/hypr/rango-refresh.qml" ]]
+lua "$pkg_dir/test/refresh.lua" "$tmp/stage/usr/share/omamobile/hypr"
 assert_absent 'killall -TERM squeekboard' "$(cat "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua")"
 [[ -f "$tmp/stage/usr/share/omamobile/hypr/device.lua" ]]
 [[ -f "$tmp/stage/usr/lib/systemd/system/earwig.service.d/10-rango-tuning.conf" ]]

@@ -71,3 +71,9 @@ NetworkManager associated over Wi-Fi and three gateway probes succeeded with
 Hyprland running. The test profile lived in /run. The first boot suspended
 during user setup with the Fold closed. Applying the Fold lid policy to logind
 kept setup reachable over USB.
+
+## Optional 60/120 Hz session policy
+
+Set `OMAMOBILE_RANGO_REFRESH=adaptive` in the session environment before Hyprland starts to enable the Rango device hook. It requires Quickshell. Input selects the highest advertised refresh rate on the active panel. After five idle seconds it selects native 60 Hz. A Wayland idle inhibitor keeps the active rate, including during video playback. With the original single-mode driver both panels remain at 60 Hz.
+
+For panel qualification, record the dc9x00 KMS debug message `pipeN live refresh OLD -> NEW Hz` and the matching pipe's TE cadence for each direction on each panel. The positive message follows confirmation of the target cadence. A `live refresh fallback` warning or a missing positive message leaves seamless switching unconfirmed. Keep the 30-second scripted scroll qualification at a fixed refresh rate unless the workload supplies an idle inhibitor.
