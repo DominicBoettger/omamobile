@@ -3,6 +3,9 @@
 Description=Authenticated Rango Fastboot maintenance console
 DefaultDependencies=no
 ConditionPathExists=/dev/ttyGS0
+Conflicts=serial-getty@ttyGS0.service
+After=serial-getty@ttyGS0.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=exec
@@ -13,4 +16,6 @@ StandardInput=tty-force
 StandardOutput=tty
 StandardError=tty
 TTYPath=/dev/ttyGS0
-Restart=no
+Restart=always
+RestartSec=2s
+RestartMode=direct

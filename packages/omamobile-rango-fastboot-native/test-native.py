@@ -68,7 +68,7 @@ class Fixture:
 
     def active_units(self, *units):
         if units == code["DRAIN_UNITS"]:
-            return ["user@1000.service", "session-4.scope", "systemd-journald.socket"]
+            return ["user@1000.service", "user-runtime-dir@1000.service", "session-4.scope", "systemd-journald.socket"]
         return [units[0]]
 
     def only_console_processes(self):
@@ -126,7 +126,8 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(HandedToKernel):
             run(self.m, "request")
         self.assertEqual(self.m.events, [("isolate", target),
-                         ("stop", "user@1000.service", "session-4.scope", "systemd-journald.socket"),
+                         ("stop", "user@1000.service", "user-runtime-dir@1000.service", "session-4.scope",
+                          "systemd-journald.socket"),
                          ("syncfs",), ("remount", "ro"), ("RESTART2", "bootloader")])
 
     def test_early_refusals_do_not_drain_or_request(self):
@@ -225,6 +226,36 @@ class NativeTests(unittest.TestCase):
             self.assertFalse(check(mount, False))
         self.assertFalse(check(volume, True))
         self.assertFalse(check(stacked, True))
+
+    def test_watchdog_inventory_only_accepts_kernel_handling_with_no_userspace_owner(self):
+        root = self.state.parent / "watchdogs"
+        m = code["Machine"]()
+        m.ctl = Mock(return_value="0")
+        contents = {"/proc/cmdline": "rdinit=/init", "/sys/module/watchdog/parameters/handle_boot_enabled": "Y\n",
+                    "/sys/module/watchdog/parameters/open_timeout": "0\n"}
+        m.text = contents.__getitem__
+        for index, address in enumerate(("200c4000", "200c5000")):
+            dev = root / f"watchdog{index}"
+            node = self.state.parent / f"watchdog@{address}"
+            node.mkdir()
+            (dev / "device").mkdir(parents=True)
+            (dev / "device/of_node").symlink_to(node)
+            (dev / "state").write_text("inactive\n")
+        m.watchdogs_idle(root)
+        state = root / "watchdog0/state"
+        state.write_text("active\n")
+        with self.assertRaises(Refused):
+            m.watchdogs_idle(root)
+        state.write_text("inactive\n")
+        contents["/proc/cmdline"] += " watchdog.open_timeout=5"
+        with self.assertRaises(Refused):
+            m.watchdogs_idle(root)
+        contents["/proc/cmdline"] = "rdinit=/init"
+        with self.assertRaises(Refused):
+            m.watchdogs_idle(self.state.parent / "absent")
+        contents["/sys/module/watchdog/parameters/open_timeout"] = "5\n"
+        with self.assertRaises(Refused):
+            m.watchdogs_idle(root)
 
 
 if __name__ == "__main__":
