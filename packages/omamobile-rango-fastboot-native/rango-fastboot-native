@@ -1,0 +1,353 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Enter ABL Fastboot from the attended, quiescent Rango Linux console."""
+
+import ctypes
+from dataclasses import dataclass
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import subprocess
+import sys
+
+
+CONSOLE = "rango-fastboot-console.service"
+TARGET = "rango-fastboot-maintenance.target"
+TTY = "/dev/ttyGS0"
+CONSOLE_CGROUP = f"0::/system.slice/{CONSOLE}"
+RUN = Path("/run/rango-fastboot-native")
+STATE = RUN / "root.json"
+PAIRED_NOTES = bytes.fromhex(
+    "0600000001000000000100004c696e7578000000000000000600000004000000"
+    "010100004c696e757800000000000000040000001400000003000000474e5500"
+    "069d33acf1facabb4e4a3d1788472171167c9542"
+)
+PSEUDO = frozenset({"binfmt_misc", "bpf", "cgroup2", "configfs", "debugfs", "devpts", "devtmpfs", "fusectl",
+                    "hugetlbfs", "mqueue", "proc", "pstore", "ramfs", "securityfs",
+                    "sysfs", "tmpfs", "tracefs"})
+MOUNT_BITS = {"nosuid": 2, "nodev": 4, "noexec": 8, "sync": 16, "dirsync": 128,
+              "nosymfollow": 256, "noatime": 1024, "nodiratime": 2048,
+              "relatime": 1 << 21, "strictatime": 1 << 24, "lazytime": 1 << 25}
+MODEM_UNITS = ("omamobile-modem*", "ModemManager*", "ofono*", "rild*")
+MODEM_NAMES = {"cbd", "rfsd", "rild", "ModemManager", "ofonod"}
+DRAIN_UNITS = ("user@*.service", "session-*.scope", "systemd-udevd*", "proc-sys-fs-binfmt_misc.automount",
+               "systemd-journald*.socket", "systemd-journald*.service")
+
+
+class Refused(RuntimeError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Refused(reason)
+
+
+@dataclass(frozen=True)
+class Mount:
+    id: str
+    dev: str
+    subroot: str
+    target: str
+    options: frozenset
+    fs: str
+    super_options: frozenset
+
+    @property
+    def identity(self):
+        return [self.id, self.dev, self.subroot, self.target, self.fs]
+
+    @property
+    def flags(self):
+        require(not self.options - MOUNT_BITS.keys() - {"ro", "rw"},
+                "root has unsupported mount flags")
+        options = self.options | (self.super_options & {"sync", "dirsync", "lazytime"})
+        return sum(MOUNT_BITS[key] for key in options if key in MOUNT_BITS)
+
+    def is_mode(self, mode):
+        return mode in self.options and mode in self.super_options
+
+
+def mount_table(text):
+    mounts = []
+    for line in text.splitlines():
+        pre, post = line.split(" - ", 1)
+        a, b = pre.split(), post.split()
+        require(len(a) >= 6 and len(b) == 3, "malformed mountinfo")
+        mounts.append(Mount(a[0], a[2], a[3], a[4], frozenset(a[5].split(",")),
+                            b[0], frozenset(b[2].split(","))))
+    return mounts
+
+
+class Machine:
+    def __init__(self):
+        self.libc = ctypes.CDLL(None, use_errno=True)
+
+    def text(self, path):
+        return Path(path).read_text()
+
+    def bytes(self, path):
+        return Path(path).read_bytes()
+
+    def ctl(self, *args):
+        return subprocess.run(["/usr/bin/systemctl", "--no-pager", *args], check=True,
+                              capture_output=True, text=True, timeout=120).stdout.strip()
+
+    def active_units(self, *patterns):
+        rows = self.ctl("list-units", "--plain", "--no-legend", "--state=active,activating,deactivating,reloading",
+                        *patterns)
+        return [line.split()[0] for line in rows.splitlines()]
+
+    def tasks(self):
+        for path in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                text = path.read_text()
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+            end = text.rfind(")")
+            fields = text[end + 2:].split()
+            pid = int(path.parent.name)
+            yield pid, int(fields[1]), fields[0], int(fields[6]), text[text.index("(") + 1:end]
+
+    def identity(self):
+        require(os.uname().machine == "aarch64" and os.geteuid() == 0 and os.getpid() != 1,
+                "requires a native AArch64 root session outside PID 1")
+        for own, init in (("/proc/self/ns/pid", "/proc/1/ns/pid"),
+                          ("/proc/self/ns/mnt", "/proc/1/ns/mnt"), ("/", "/proc/1/root")):
+            require(os.path.samefile(own, init), "requires PID 1's namespaces and root")
+        require(self.bytes("/sys/kernel/notes") == PAIRED_NOTES, "kernel is not the paired RSBM build")
+        dt = "/sys/firmware/devicetree/base"
+        require(self.bytes(f"{dt}/compatible") == b"google,lga-rango\0google,lga\0", "wrong board")
+        scratch = f"{dt}/soc/spmi@53f1000/max77779sp@1"
+        require(self.bytes(f"{scratch}/compatible") == b"maxim,max77779sp-spmi\0" and
+                self.bytes(f"{scratch}/reg") == b"\0\0\0\x01\0\0\0\0", "wrong scratchpad DT node")
+        slot = Path("/proc/bootconfig")
+        text = slot.read_text() if slot.exists() else ""
+        lines = [line for line in text.splitlines() if re.match(r"^\s*androidboot\.slot_suffix\s*=", line)]
+        if lines:
+            is_b = len(lines) == 1 and re.fullmatch(r'\s*androidboot\.slot_suffix\s*=\s*"_b"\s*', lines[0])
+        else:
+            args = [arg for arg in self.text("/proc/cmdline").split() if arg.startswith("androidboot.slot_suffix=")]
+            is_b = args == ["androidboot.slot_suffix=_b"]
+        require(is_b, "requires a bootloader-reported guarded Slot B")
+        boot = self.text("/proc/sys/kernel/random/boot_id").strip()
+        marker = Path("/var/lib/omamobile/root-boot-pending")
+        metadata = marker.stat(follow_symlinks=False)
+        require(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and
+                marker.read_text() == boot + "\n", "current guarded boot marker is missing or different")
+        return boot
+
+    def console(self):
+        require(os.ttyname(0) == TTY and self.text("/proc/self/cgroup").strip() == CONSOLE_CGROUP,
+                "use the authenticated maintenance console on ttyGS0")
+        require(any(state.read_text().strip() == "configured"
+                    for state in Path("/sys/class/udc").glob("*/state")), "ACM USB is not configured")
+
+    def console_available(self):
+        require(stat.S_ISCHR(Path(TTY).stat().st_mode), "no ttyGS0 serial console")
+        matches = [line.split(":")[1] for line in self.text("/etc/shadow").splitlines()
+                   if line.startswith("root:")]
+        require(len(matches) == 1 and matches[0] and matches[0][0] not in "!*",
+                "sulogin requires an unlocked root password")
+
+    def idle_modem(self):
+        require(not self.active_units(*MODEM_UNITS), "modem unit active or changing; t3 owns modem state")
+        for name in ("/dev/umts_boot0", "/dev/umts_rfs0", "/sys/module/cpif",
+                     "/sys/module/shm_ipc", "/sys/module/pcie_gs201_cp",
+                     "/run/omamobile-modem/profile-started"):
+            require(not os.path.lexists(name), "modem driver/node/boot latch present; t3 owns modem state")
+        require(not any(task[4] in MODEM_NAMES for task in self.tasks()), "modem process still active")
+
+    def watchdogs_idle(self):
+        require(self.ctl("show", "--property=RuntimeWatchdogUSec", "--value") in {"0", "0us"},
+                "PID 1 has a runtime watchdog")
+        for dev in Path("/sys/class/watchdog").glob("watchdog*"):
+            require((dev / "state").read_text().strip() == "inactive", f"{dev.name} active or unknown")
+
+    def quiet_jobs(self):
+        require(not self.ctl("list-jobs", "--no-legend"), "systemd still has pending jobs")
+        require(self.ctl("show", "--property=ActiveState", "--value", "shutdown.target") == "inactive",
+                "systemd shutdown is in progress")
+
+    def quiet_activation(self):
+        require(not self.active_units("*.socket", "*.timer", "*.path", "*.automount"),
+                "activation units still active after isolation")
+
+    def only_console_processes(self):
+        allowed = {1}
+        caller = os.getpid()
+        live = {pid: (parent, state, flags, name) for pid, parent, state, flags, name in self.tasks()}
+        while caller != 1:
+            require(caller not in allowed and caller in live and
+                    self.text(f"/proc/{caller}/cgroup").strip() == CONSOLE_CGROUP,
+                    "console process ancestry changed")
+            allowed.add(caller)
+            caller = live[caller][0]
+        survivors = [f"{pid} {name}" for pid, (_, state, flags, name) in live.items()
+                     if pid not in allowed and state not in {"Z", "X"} and not flags & 0x00200000]
+        require(not survivors, "userspace still running outside this console: " + ", ".join(survivors[:8]))
+
+    def root(self, before_drain=False):
+        mounts = mount_table(self.text("/proc/self/mountinfo"))
+        roots = [mount for mount in mounts if mount.target == "/"]
+        require(len(roots) == 1 and roots[0].fs == "ext4" and roots[0].subroot == "/", "expected the ext4 Linux root")
+        root = roots[0]
+        device = os.stat("/").st_dev
+        require(root.dev == f"{os.major(device)}:{os.minor(device)}", "root device changed")
+        uevent = self.text(f"/sys/dev/block/{root.dev}/uevent").splitlines()
+        require("DEVNAME=sda35" in uevent and "PARTNAME=userdata" in uevent, "root is not the known Rango userdata")
+        require(all(mount == root or self.volatile_mount(mount, before_drain) for mount in mounts),
+                "additional persistent, stacked or unsupported mount still active")
+        self.require_run_tmpfs(mounts)
+        swaps = self.text("/proc/swaps").splitlines()
+        require(len(swaps) == 1 and swaps[0].startswith("Filename"), "swap still active or unknown")
+        return root
+
+    @staticmethod
+    def volatile_mount(mount, before_drain):
+        if not mount.dev.startswith("0:"):
+            return False
+        if mount.fs in PSEUDO:
+            return True
+        if not before_drain:
+            return False
+        return (mount.fs == "autofs" and mount.target == "/proc/sys/fs/binfmt_misc" or
+                mount.fs in {"fuse.portal", "fuse.gvfsd-fuse"} and
+                re.fullmatch(r"/run/user/[0-9]+/(doc|gvfs)", mount.target))
+
+    def require_run_tmpfs(self, mounts):
+        run = [mount for mount in mounts if mount.target == "/run"]
+        require(len(run) == 1 and run[0].dev.startswith("0:") and run[0].fs == "tmpfs" and
+                run[0].is_mode("rw"), "requires writable tmpfs /run")
+
+    def sync_root(self):
+        fd = os.open("/", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+        try:
+            self.checked(self.libc.syncfs(fd), "syncfs root")
+        finally:
+            os.close(fd)
+
+    def remount(self, flags, read_only):
+        self.checked(self.libc.mount(None, b"/", None, ctypes.c_ulong(32 | flags | int(read_only)), None),
+                     "remount root " + ("read-only" if read_only else "read-write"))
+
+    @staticmethod
+    def checked(result, operation):
+        if result == -1:
+            error = ctypes.get_errno()
+            raise OSError(error, operation + ": " + os.strerror(error))
+
+    def restart2(self):
+        # ARM64 __NR_reboot, LINUX_REBOOT_MAGIC1, MAGIC2, CMD_RESTART2, exact reason.
+        self.libc.syscall.restype = ctypes.c_long
+        result = self.libc.syscall(ctypes.c_long(142), ctypes.c_uint(0xFEE1DEAD), ctypes.c_uint(672274793),
+                                   ctypes.c_uint(0xA1B2C3D4), ctypes.c_char_p(b"bootloader"))
+        self.checked(result, "RESTART2 bootloader")
+        raise Refused("RESTART2 returned unexpectedly")
+
+
+def read_state():
+    return json.loads(STATE.read_text()) if STATE.exists() else None
+
+
+def save_state(record):
+    pending = RUN / "root.pending"
+    pending.write_text(json.dumps(record) + "\n")
+    os.replace(pending, STATE)
+
+
+def current_root(machine, record, before_drain=False):
+    root = machine.root(before_drain)
+    require(root.identity == record["mount"] and root.flags == record["flags"], "root identity or flags changed")
+    return root
+
+
+def run(machine, action):
+    boot = machine.identity()
+    if action == "prepare":
+        machine.console_available()
+        machine.idle_modem()
+        machine.watchdogs_idle()
+        machine.quiet_jobs()
+        machine.ctl("start", CONSOLE)
+        require(machine.active_units(CONSOLE) == [CONSOLE], "maintenance console did not start")
+        print("Authenticate on ttyGS0 and run rango-fastboot-native request there.")
+        return
+
+    machine.console()
+    record = read_state()
+    if action == "resume":
+        require(record and record["boot"] == boot, "no restore record for this boot")
+        root = current_root(machine, record, before_drain=True)
+        if record["was_rw"] and root.is_mode("ro"):
+            machine.remount(record["flags"], read_only=False)
+            require(current_root(machine, record).is_mode("rw"), "root RW restore not verified")
+        else:
+            require(root.is_mode("rw" if record["was_rw"] else "ro"), "root mode is inconsistent")
+        STATE.unlink()
+        print("Original root mode verified. Linux remains in maintenance; services were not started.")
+        return
+
+    require(not record, "prior request state exists; inspect and use resume on this console")
+    machine.idle_modem()
+    machine.watchdogs_idle()
+    machine.quiet_jobs()
+    root = machine.root(before_drain=True)
+    require(root.is_mode("rw") or root.is_mode("ro"), "root mount and superblock have different write modes")
+    record = {"boot": boot, "mount": root.identity, "flags": root.flags, "was_rw": root.is_mode("rw")}
+    save_state(record)
+    machine.ctl("isolate", TARGET)
+    require(machine.active_units(TARGET) == [TARGET], "maintenance target not active")
+    machine.idle_modem()
+    drain = machine.active_units(*DRAIN_UNITS)
+    if drain:
+        machine.ctl("stop", *drain)
+    machine.quiet_jobs()
+    machine.quiet_activation()
+    machine.only_console_processes()
+    machine.watchdogs_idle()
+    current_root(machine, record)
+    machine.sync_root()
+    if record["was_rw"]:
+        machine.remount(record["flags"], read_only=True)
+    require(current_root(machine, record).is_mode("ro"), "root read-only state not verified")
+    machine.quiet_jobs()
+    machine.quiet_activation()
+    machine.only_console_processes()
+    machine.identity()
+    machine.console()
+    machine.restart2()
+
+
+def main():
+    try:
+        require(len(sys.argv) == 2 and sys.argv[1] in {"prepare", "request", "resume"},
+                "usage: rango-fastboot-native {prepare|request|resume}")
+        require(os.geteuid() == 0, "requires root")
+        machine = Machine()
+        machine.require_run_tmpfs(mount_table(machine.text("/proc/self/mountinfo")))
+        os.umask(0o077)
+        RUN.mkdir(mode=0o700, exist_ok=True)
+        directory = RUN.stat(follow_symlinks=False)
+        require(directory.st_uid == 0 and stat.S_ISDIR(directory.st_mode) and directory.st_mode & 0o777 == 0o700,
+                "unexpected maintenance state directory")
+        lock = os.open(RUN / "lock", os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            run(machine, sys.argv[1])
+        finally:
+            os.close(lock)
+        return 0
+    except (OSError, Refused, ValueError, subprocess.SubprocessError) as error:
+        print(f"rango-fastboot-native: {error}", file=sys.stderr)
+        if isinstance(error, OSError) and error.errno == errno.EUCLEAN:
+            print("RSBM state is uncertain. This Linux console remains available.", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

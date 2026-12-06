@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Attended Rango Fastboot maintenance
+DefaultDependencies=no
+Requires=rango-fastboot-console.service
+After=rango-fastboot-console.service
+AllowIsolate=yes
