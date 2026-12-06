@@ -280,7 +280,14 @@ done
   fail "start script order: refuse($l_prov_refuse,$l_mark_refuse,$l_up_refuse) inhibit($l_inhibit) reason-rm($l_reason_rm) latch($l_latch) modprobe($l_modprobe) check($l_check) rm($l_rm) ready($l_ready) exec($l_exec)"
 [[ $(grep -c '^[[:space:]]*modprobe ' $s) -eq 3 && $(grep -c 'modprobe' <(sed -n "1,${l_latch}p" $s) ) -eq 0 ]] ||
   fail "no modprobe before the latch"
-grep -q 'OMAMOBILE_MODEM_MARK=\$MARK OMAMOBILE_MODEM_UP_MARK=\${INVOCATION_ID:+\$UP} exec' $s || fail "both markers go to the profile's watcher (the modem-up one only under the unit)"
+python3 - "$s" <<'PY' || fail "both markers go to the profile's watcher (the modem-up one only under the unit)"
+import sys
+text = open(sys.argv[1]).read()
+needle = ('OMAMOBILE_MODEM_MARK=$MARK \\\n'
+          'OMAMOBILE_MODEM_UP_MARK=${INVOCATION_ID:+$UP} \\\n'
+          '  exec "$LIB/omamobile-vendor-chroot" modem start')
+assert needle in text
+PY
 grep -q "OMAMOBILE_MODEM_UP_MARK" $cp || fail "the watcher writes the modem-up marker"
 pass "start script: markers before the drivers, the check after them, READY before the profile"
 
@@ -587,15 +594,60 @@ cdt_config 0x00000906000100000000000000000000 "$t/hardware_config.json" && fail 
 cdt_config 0x00120006000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT product is refused"
 cdt_config 0x00120900000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT stage is refused"
 pass "full CDT selectors must uniquely match modem hardware config"
+
+# Rango stores RF_CFG assets compressed. Only the exact row selected by the
+# CDT may be decompressed, and the synthesized uncompressed path must match
+# cbd's config_file basename. This host fixture also exercises truncation,
+# ambiguous input and fail-closed behavior without any device paths.
+rf_tool=lib/omamobile-modem-stage-rf
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$rf_tool" || fail "RF stage helper parses"
+mkdir -p "$t/rf/image" "$t/rf/out"
+cat > "$t/rf/hardware_config.json" <<'EOF'
+{"configurations":[{"platform":7,"product":6,"config_table":[{"stage":6,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0,"config_file":"/mnt/vendor/modem_img/images/default/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5"}]}]}
+EOF
+printf 'selected-radio-config\000fixture\n' > "$t/rf/raw"
+gzip -n -c "$t/rf/raw" > "$t/rf/image/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5.gz"
+printf 'unrelated' | gzip -n > "$t/rf/image/RF_CFG_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.gz"
+rf_cdt=0x00070606000100000000000000000000
+rf_output=$(python3 "$rf_tool" --cdt "$rf_cdt" --config "$t/rf/hardware_config.json" \
+  --image-dir "$t/rf/image" --destination "$t/rf/out" \
+  --target-prefix /data/vendor/radio/image) || fail "selected RF gzip verifies"
+[[ $rf_output == *"target=/data/vendor/radio/image/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5" ]] || fail "target path is synthesized from selected config_file"
+[[ ! -e "$t/rf/out/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5" ]] || fail "helper leaves cbd output target untouched"
+[[ ! -e "$t/rf/out/RF_CFG_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]] || fail "unselected RF gzip is not staged"
+pass "CDT-selected RF gzip synthesizes the exact RAM target path only"
+touch "$t/rf/out/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5"
+python3 "$rf_tool" --cdt "$rf_cdt" --config "$t/rf/hardware_config.json" \
+  --image-dir "$t/rf/image" --destination "$t/rf/out" \
+  --target-prefix /not/a/real/host/path >/dev/null 2>&1 && fail "existing RAM target is refused even when display prefix differs"
+rm -f "$t/rf/out/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5"
+pass "target collision check uses RAM destination, not logical display prefix"
+mkdir -p "$t/rf/bad-out"
+if python3 "$rf_tool" --cdt "$rf_cdt" --config "$t/rf/hardware_config.json" \
+  --image-dir "$t/rf/image" --destination "$t/rf/bad-out" \
+  --expect-gzip-sha256 "$(sha256sum "$t/rf/image/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5.gz" | cut -d' ' -f1)" \
+  --expect-raw-sha256 "$(sha256sum "$t/rf/raw" | cut -d' ' -f1)" >/dev/null; then :; else fail "valid expected digests pass"; fi
+[[ ! -e "$t/rf/bad-out/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5" ]] || fail "verification never creates cbd output"
+printf 'corrupt' > "$t/rf/image/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5.gz"
+mkdir -p "$t/rf/corrupt-out"
+python3 "$rf_tool" --cdt "$rf_cdt" --config "$t/rf/hardware_config.json" \
+  --image-dir "$t/rf/image" --destination "$t/rf/corrupt-out" >/dev/null 2>&1 && fail "corrupt selected gzip is refused"
+[[ -z $(find "$t/rf/corrupt-out" -type f -print -quit) ]] || fail "failed verification leaves no output"
+pass "RF gzip checksum/decompression failures fail closed"
+
 profile_start_fn=$(sed -n '/^profile_start() {$/,/^}$/p' profiles/modem.conf)
 [[ $profile_start_fn == *'"by-name/$MODEM_PARTITION"'* && $profile_start_fn != *'by-name/modem_a'* ]] ||
   fail "cbd is pointed at the slot selected by cmdline/bootconfig"
 profile_setup_fn=$(sed -n '/^profile_setup() {$/,/^}$/p' profiles/modem.conf)
-[[ $profile_setup_fn == *'OMAMOBILE_VENDOR_PREFLIGHT'* &&
+rf_setup_fn=$(sed -n '/^modem_stage_rf() {$/,/^}$/p' profiles/modem.conf)
+[[ $profile_setup_fn == *'data=$STATE/data'* &&
    $profile_setup_fn == *'data=$RUN/preflight-data'* &&
    $profile_setup_fn == *'leaving the persistent NV overlay untouched'* &&
    $profile_setup_fn != *'mkdir -p "$STATE/data'* &&
-   $profile_setup_fn == *'MODEM_NV_OVERLAY" apply'* ]] ||
+   $profile_setup_fn == *'MODEM_NV_OVERLAY" apply'* &&
+   $rf_setup_fn == *'mount -t tmpfs'* &&
+   $rf_setup_fn == *'bind "$staged" "$target"'* &&
+   $rf_setup_fn == *'--target-prefix /data/vendor/radio/image'* ]] ||
   fail "preflight verifies base NV without applying the persistent overlay"
 pass "modem preflight selects the active slot and leaves overlay state untouched"
 

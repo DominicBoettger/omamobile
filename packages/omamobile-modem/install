@@ -18,6 +18,7 @@ install -dm755 "$d/usr/lib/omamobile-modem"
 v=$d/usr/lib/omamobile-vendor
 install -Dm755 lib/omamobile-modem-start "$v/omamobile-modem-start"
 install -Dm755 lib/omamobile-modem-cp "$v/omamobile-modem-cp"
+install -Dm755 lib/omamobile-modem-stage-rf "$v/omamobile-modem-stage-rf"
 install -Dm755 lib/omamobile-modem-nv-overlay "$v/omamobile-modem-nv-overlay"
 install -Dm755 lib/omamobile-modem-switch "$v/omamobile-modem-switch"
 install -Dm755 lib/omamobile-modem-sleep-policy "$v/omamobile-modem-sleep-policy"
