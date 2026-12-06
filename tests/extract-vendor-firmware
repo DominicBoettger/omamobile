@@ -119,6 +119,25 @@ make_vendor() {
     echo "{\"accel\": \"$g\"}" > "$v/etc/sensors/registry/fictional_accel.json"
     return
   fi
+  if [[ $dev == kodiak ]]; then
+    # BCM4390 B1 Wi-Fi (with _MMW txcap variant the tool must not take),
+    # BCM4390B1 Bluetooth patch (plus BTFW_B.hcd not copied), AoC,
+    # CS40L26-compatible haptics, and .reg sensor registry
+    printf 'fictional 4390b1-roml Version=27.10.1121.132 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin_4390_b1"
+    printf 'NVRAMRev=%s\n' "$g" > "$v/firmware/bcmdhd.cal_4390_b1"
+    echo "clm $g" > "$v/firmware/bcmdhd_clm.blob_4390_b1"
+    echo "txcap-4390 $g" > "$v/firmware/bcmdhd_txcap.blob_4390_b1"
+    echo "txcap-mmw $g" > "$v/firmware/bcmdhd_txcap.blob_MMW"
+    echo "BCM4390B1_1455_002.002.008.1474.L $g" > "$v/firmware/brcm/BCM.hcd"
+    echo "unused btfw $g" > "$v/firmware/brcm/BTFW_B.hcd"
+    echo "aoc-kodiak $g" > "$v/firmware/aoc.bin"
+    halo "FIRMWARE_CS40L26 BUZZ_EFFECTS2_BUZZ_LEVEL $g" > "$v/firmware/cs40l26.wmfw"
+    halo "calib $g" > "$v/firmware/cs40l26-calib.wmfw"
+    for f in cs40l26.bin cs40l26-svc.bin cs40l26-dvl.bin; do echo "WMDR $f $g" > "$v/firmware/$f"; done
+    echo "unused dbc $g" > "$v/firmware/cs40l26-dbc.bin"
+    echo "kodiak_common $g" > "$v/etc/sensors/registry/kodiak_common.reg"
+    return
+  fi
   printf 'fictional 4389c1-roml Version=1.0.1 (%s)\n' "$g" > "$v/firmware/fw_bcmdhd.bin"
   printf 'NVRAMRev=%s\n' "$g" > "$v/firmware/bcmdhd.cal"
   echo "clm $g" > "$v/firmware/bcmdhd_clm.blob"
@@ -148,6 +167,7 @@ make_vendor "$t/v1" cheetah gen1
 make_vendor "$t/v2" cheetah gen2
 make_vendor "$t/husky" husky gen3
 make_vendor "$t/akita" akita gen5
+make_vendor "$t/kodiak" kodiak gen6
 make_vendor "$t/panther" panther gen4
 
 # Dipper reads local backup copies and keeps the split modem firmware beside
@@ -340,6 +360,35 @@ else
   pass_since "$n" "akita: another device's vendor image is refused"
 fi
 
+o=$t/kodiak-reuse n=$failed
+seed "$o"
+if run "$t/kodiak" "$t/erofs.img" -d kodiak -o "$o"; then
+  [[ ! -e $o/$REG/stale_sensor.json && -f $o/$REG/kodiak_common.reg ]] ||
+    fail "kodiak: stale registry replaced with kodiak's .reg registry"
+  [[ $(listed "$o" | tr '\n' ' ') == "aoc-kodiak.bin brcm/BCM.google,malibu-kodiak.hcd brcm/brcmfmac4390b1-pcie.google,malibu-kodiak.bin brcm/brcmfmac4390b1-pcie.google,malibu-kodiak.clm_blob brcm/brcmfmac4390b1-pcie.google,malibu-kodiak.txcap_blob brcm/brcmfmac4390b1-pcie.google,malibu-kodiak.txt cs40l26-calib.wmfw cs40l26-dvl.bin cs40l26-svc.bin cs40l26.bin cs40l26.wmfw " ]] ||
+    fail "kodiak: the checksum list names kodiak's eleven files only"
+  [[ $(find "$o/$FW" -type f | wc -l) == 11 ]] || fail "kodiak: no cheetah firmware stays"
+  (cd "$o/$FW" && sha256sum --quiet -c "$o/vendor-firmware.sha256") || fail "kodiak: the checksums match"
+  [[ $(cat "$o/$FW/brcm/brcmfmac4390b1-pcie.google,malibu-kodiak.txcap_blob") == "txcap-4390 gen6" ]] ||
+    fail "kodiak: the txcap blob is the 4390_b1 file, not _MMW"
+  [[ $(cat "$o/$FW/aoc-kodiak.bin") == "aoc-kodiak gen6" ]] || fail "kodiak: aoc.bin is staged as aoc-kodiak.bin"
+  grep -qF 'Wi-Fi firmware: Version=27.10.1121.132 (gen6)' "$t/log" || fail "kodiak: Wi-Fi version is reported"
+  grep -qF 'Bluetooth patch: BCM4390B1_1455_002.002.008.1474.L gen6' "$t/log" || fail "kodiak: Bluetooth patch is reported"
+  grep -qF 'AoC firmware: aoc-kodiak.bin' "$t/log" || fail "kodiak: AoC firmware is reported"
+  grep -qF 'Haptics firmware: cs40l26.wmfw' "$t/log" || fail "kodiak: Haptics firmware is reported"
+  pass_since "$n" "kodiak: a run over a cheetah generation stages kodiak's files and registry"
+else
+  cat "$t/log"; fail "kodiak: a run over a cheetah generation succeeds"
+fi
+
+o=$t/kodiak-wrong n=$failed
+if run "$t/husky" "$t/erofs.img" -d kodiak -o "$o"; then
+  fail "kodiak: husky's vendor image is refused"
+else
+  grep -qF "vendor partition is for 'husky', not kodiak" "$t/log" || { cat "$t/log"; fail "kodiak: the refusal names the vendor's device"; }
+  pass_since "$n" "kodiak: another device's vendor image is refused"
+fi
+
 o=$t/panther-out n=$failed
 rm -rf "$o"
 if run "$t/panther" "$t/ext4.img" -d panther -o "$o"; then
@@ -372,6 +421,17 @@ refuses "akita: another chip's Bluetooth patch" "BCM.hcd is not a Pixel 8a (BCM4
 # vendor partition's device check
 rm -rf "$t/akita-9abt"; cp -r "$t/akita" "$t/akita-9abt"; echo "fictional BCM4383A3 REL" > "$t/akita-9abt/firmware/brcm/BCM.hcd"
 refuses "akita: the 9a's Bluetooth patch, with -f" "BCM.hcd is not a Pixel 8a (BCM4383A3 ... AK3) Bluetooth patch" "$t/akita-9abt" "$t/ext4.img" -d akita -f
+# kodiak negative controls: wrong Wi-Fi chip, wrong BT patch, missing AoC, bad haptics, missing registry
+rm -rf "$t/kodiak-badwifi"; cp -r "$t/kodiak" "$t/kodiak-badwifi"; printf 'fictional 4389c1-roml\n' > "$t/kodiak-badwifi/firmware/fw_bcmdhd.bin_4390_b1"
+refuses "kodiak: another chip's Wi-Fi firmware, with -f" "fw_bcmdhd.bin is not a 4390b1 PCIe firmware" "$t/kodiak-badwifi" "$t/erofs.img" -d kodiak -f
+rm -rf "$t/kodiak-badbt"; cp -r "$t/kodiak" "$t/kodiak-badbt"; echo "fictional BCM4383A3 REL" > "$t/kodiak-badbt/firmware/brcm/BCM.hcd"
+refuses "kodiak: another chip's Bluetooth patch, with -f" "BCM.hcd is not a BCM4390B1 Bluetooth patch" "$t/kodiak-badbt" "$t/erofs.img" -d kodiak -f
+rm -rf "$t/kodiak-noaoc"; cp -r "$t/kodiak" "$t/kodiak-noaoc"; rm "$t/kodiak-noaoc/firmware/aoc.bin"
+refuses "kodiak: missing AoC firmware" "/vendor/firmware/aoc.bin is missing" "$t/kodiak-noaoc" "$t/erofs.img" -d kodiak
+rm -rf "$t/kodiak-badhap"; cp -r "$t/kodiak" "$t/kodiak-badhap"; halo "calib fictional" > "$t/kodiak-badhap/firmware/cs40l26.wmfw"
+refuses "kodiak: bad haptics firmware" "cs40l26.wmfw is not a CS40L26 firmware" "$t/kodiak-badhap" "$t/erofs.img" -d kodiak
+rm -rf "$t/kodiak-noreg"; cp -r "$t/kodiak" "$t/kodiak-noreg"; rm -r "$t/kodiak-noreg/etc/sensors/registry"
+refuses "kodiak: missing sensor registry" "/vendor/etc/sensors/registry is missing" "$t/kodiak-noreg" "$t/erofs.img" -d kodiak
 # husky runs the haptics checks too: a Halo WMFW that isn't the CS40L26's is refused
 rm -rf "$t/husky-otherhap"; cp -r "$t/husky" "$t/husky-otherhap"; halo "calib fictional" > "$t/husky-otherhap/firmware/cs40l26.wmfw"
 refuses "husky: another part's haptics firmware" "cs40l26.wmfw is not a CS40L26 firmware" "$t/husky-otherhap" "$t/ext4.img" -d husky
