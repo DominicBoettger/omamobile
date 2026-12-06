@@ -36,6 +36,9 @@
 #    name (gs201_pcie_cp_pm_notify, kept in the symbol table: the modules are
 #    stripped of debug information only). An older kernel, an older slot or
 #    a module that can't be found or read keeps the inhibitor.
+#    Rango uses the built-in Laguna root complex. Its GS201 module only
+#    supplies compatibility symbols, so a marker in that module does not
+#    establish an early refusal on Rango.
 #
 # Anything this script can't decide is a no: check exits 0 only on a yes,
 # and inhibit exits 1 (skip the lock) only on that same yes. If the script is
@@ -53,6 +56,7 @@ DISABLE=${OMAMOBILE_MODEM_SUSPEND_DISABLE:-/etc/omamobile/modem-suspend-disable}
 # The link module's file for the running kernel (the test names its own).
 LINK_MODULE=${OMAMOBILE_MODEM_LINK_MODULE:-}
 LINK_MODULE_NAME=pcie_gs201_cp
+DT_COMPATIBLE=${OMAMOBILE_MODEM_DT_COMPATIBLE:-/sys/firmware/devicetree/base/compatible}
 
 say() { printf 'omamobile-modem: %s\n' "$*" >&2; }
 
@@ -70,6 +74,16 @@ module_text() {
 
 early_refusal() {
   local mod=$LINK_MODULE n
+  if [[ ! -s $DT_COMPATIBLE ]]; then
+    why="could not read the running device-tree identity"
+    return 1
+  fi
+  grep -Fzxq 'google,lga-rango' "$DT_COMPATIBLE" 2>/dev/null
+  case $? in
+    0) why="Rango's Laguna modem PCIe controller has no verified early sleep refusal"; return 1 ;;
+    1) ;; # The legacy modem drivers retain the module marker check below.
+    *) why="could not read the running device-tree identity"; return 1 ;;
+  esac
   if [[ -z $mod ]]; then
     mod=$(modinfo -k "$(uname -r)" -n "$LINK_MODULE_NAME" 2>/dev/null) || mod=
   fi
