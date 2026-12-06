@@ -3,8 +3,9 @@
 
 Uses the AoC card's voice endpoints: PCM 4 playback (EP5) and PCM 11 capture
 (EP4), whose numbers are the AoC entry points (AGENTS.md: the card numbers
-its PCMs as stock does). AoC and CP exchange audio directly; no host
-recording or SRAM mapping. On cheetah, amplifier protection, calibration
+its PCMs as stock does). Those endpoints control the AoC and CP route.
+Rango's optional AP route exposes separate PCMs for the host audio client.
+On cheetah, amplifier protection, calibration
 and gain stay with omamobile-audio: TDM 0 needs its amplifiers set up and
 the protection service running.
 
@@ -91,6 +92,23 @@ def is_lga_card(card):
     except OSError:
         pass
     return False
+
+
+def lga_ap_pcms_ready(card):
+    """Check both of the AP driver's data PCMs on the selected ALSA card."""
+    for device, direction, label in ((19, 'PLAYBACK', 'AoC Call Uplink'),
+                                     (20, 'CAPTURE', 'AoC Call Downlink')):
+        info = Path(f'/proc/asound/card{card}/pcm{device}{direction[0].lower()}/info')
+        try:
+            fields = dict(line.split(': ', 1) for line in info.read_text().splitlines()
+                          if ': ' in line)
+        except OSError:
+            return False
+        if (fields.get('card') != str(card) or fields.get('device') != str(device)
+                or fields.get('stream') != direction
+                or not fields.get('id', '').startswith(label + ' ')):
+            return False
+    return True
 
 
 def aoc_card(setting='auto'):
@@ -257,16 +275,21 @@ class VoiceAudio:
             raise
 
     def lga_enter(self):
-        """Use Rango's data-less modem PCMs and only an explicit external sink."""
-        sink = {'bt': 'Bluetooth', 'usb': 'USB'}.get(self.sink)
+        """Use Rango's voice control PCMs with the explicitly selected route."""
+        sink = {'bt': 'Bluetooth', 'usb': 'USB', 'ap': 'Application Processor'}.get(self.sink)
         if sink is None:
-            raise AudioRefused('Rango call audio refused: set [audio] sink to bt or usb')
+            raise AudioRefused('Rango call audio refused: set [audio] sink to bt, usb or ap')
+        mic = 'Builtin_MIC'
+        if self.sink == 'ap':
+            if not lga_ap_pcms_ready(self.card):
+                raise AudioRefused('Rango AP call audio refused: incompatible or missing data PCMs 19/20')
+            mic = 'IN_CALL_MUSIC'
 
         names = ('Voice Call Audio Enable', 'Voice Call Mic Source', 'Voice Call Sink')
         self.saved = [(name, self.mixer_value(name)) for name in names]
         try:
             route = (('Voice Call Sink', sink, (sink,)),
-                     ('Voice Call Mic Source', 'Builtin_MIC', ('Builtin_MIC',)),
+                     ('Voice Call Mic Source', mic, (mic,)),
                      # ALSA reports this bool as "on" after accepting cset 1.
                      ('Voice Call Audio Enable', '1', ('1', 'on')))
             for name, value, accepted in route:

@@ -374,6 +374,8 @@ class RangoAudioTests(unittest.TestCase):
                 if native_enums and name in ('Voice Call Mic Source', 'Voice Call Sink'):
                     items = (('Bluetooth', 'USB', 'Disabled') if name == 'Voice Call Sink'
                              else ('Default', 'Builtin_MIC', 'USB_MIC', 'BT_MIC', 'IN_CALL_MUSIC'))
+                    if name == 'Voice Call Sink' and sink == 'ap':
+                        items += ('Application Processor',)
                     return (f'; type=ENUMERATED,access=rw------,values=1,items={len(items)}\n'
                             + ''.join(f"; Item #{index} '{item}'\n"
                                       for index, item in enumerate(items))
@@ -407,6 +409,50 @@ class RangoAudioTests(unittest.TestCase):
                 self.assertEqual(audio.alsa.closed, [2, 1])
                 self.assertEqual(controls, original)
                 self.assertFalse(audio.saved or audio.pcms)
+
+    def test_ap_route_requires_both_data_pcms_and_selects_incall_mic(self):
+        audio, events, controls, original = self.fixture(sink='ap', native_enums=True)
+        info = {
+            '/proc/asound/card6/pcm19p/info': (
+                'card: 6\ndevice: 19\nstream: PLAYBACK\nid: AoC Call Uplink snd-soc-dummy-dai-19\n'),
+            '/proc/asound/card6/pcm20c/info': (
+                'card: 6\ndevice: 20\nstream: CAPTURE\nid: AoC Call Downlink snd-soc-dummy-dai-20\n'),
+        }
+
+        def read(path):
+            try:
+                return info[str(path)]
+            except KeyError as error:
+                raise FileNotFoundError(path) from error
+
+        with patch.object(voice_audio.Path, 'read_text', read):
+            with audio:
+                self.assertEqual(controls['Voice Call Sink'], 'Application Processor')
+                self.assertEqual(controls['Voice Call Mic Source'], 'IN_CALL_MUSIC')
+                self.assertEqual([e for e in events if e[0] == 'open'],
+                                 [('open', b'hw:6,11', 1), ('open', b'hw:6,4', 0)])
+        self.assertEqual(controls, original)
+        self.assertEqual(audio.alsa.closed, [2, 1])
+
+    def test_ap_missing_or_mismatched_data_pcm_refuses_before_changing_audio(self):
+        for value in (None, 'card: 5\ndevice: 20\nstream: CAPTURE\nid: AoC Call Downlink d-20\n',
+                      'card: 6\ndevice: 20\nstream: PLAYBACK\nid: AoC Call Downlink d-20\n',
+                      'card: 6\ndevice: 20\nstream: CAPTURE\nid: Unrelated PCM\n'):
+            with self.subTest(value=value):
+                audio, events, controls, original = self.fixture(sink='ap')
+
+                def read(path):
+                    if str(path) == '/proc/asound/card6/pcm19p/info':
+                        return 'card: 6\ndevice: 19\nstream: PLAYBACK\nid: AoC Call Uplink d-19\n'
+                    if str(path) == '/proc/asound/card6/pcm20c/info' and value is not None:
+                        return value
+                    raise FileNotFoundError(path)
+
+                with patch.object(voice_audio.Path, 'read_text', read):
+                    with self.assertRaisesRegex(voice_audio.AudioRefused, 'data PCMs 19/20'):
+                        audio.__enter__()
+                self.assertEqual(events, [])
+                self.assertEqual(controls, original)
 
     def test_boolean_route_readback_accepts_alsa_on_label(self):
         audio, events, controls, original = self.fixture(bool_readback='on')

@@ -2,7 +2,7 @@
 # Maintainer: Derek Ross <derekross@gmail.com>
 pkgname=omamobile-modem-sit
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=4
+pkgrel=1
 pkgdesc="Omamobile SIT RIL for supported Google modem targets: IMS calls, SMS and cellular data"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
