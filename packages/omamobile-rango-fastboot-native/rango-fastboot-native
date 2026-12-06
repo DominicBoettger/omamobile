@@ -24,7 +24,7 @@ STATE = RUN / "root.json"
 PAIRED_NOTES = bytes.fromhex(
     "0600000001000000000100004c696e7578000000000000000600000004000000"
     "010100004c696e757800000000000000040000001400000003000000474e5500"
-    "069d33acf1facabb4e4a3d1788472171167c9542"
+    "547cbaf7d8e3bfed46885fb988c3eadb0c4e3f00"
 )
 PSEUDO = frozenset({"binfmt_misc", "bpf", "cgroup2", "configfs", "debugfs", "devpts", "devtmpfs", "fusectl",
                     "hugetlbfs", "mqueue", "proc", "pstore", "ramfs", "securityfs",
@@ -34,7 +34,8 @@ MOUNT_BITS = {"nosuid": 2, "nodev": 4, "noexec": 8, "sync": 16, "dirsync": 128,
               "relatime": 1 << 21, "strictatime": 1 << 24, "lazytime": 1 << 25}
 MODEM_UNITS = ("omamobile-modem*", "ModemManager*", "ofono*", "rild*")
 MODEM_NAMES = {"cbd", "rfsd", "rild", "ModemManager", "ofonod"}
-DRAIN_UNITS = ("user@*.service", "session-*.scope", "systemd-udevd*", "proc-sys-fs-binfmt_misc.automount",
+DRAIN_UNITS = ("user@*.service", "user-runtime-dir@*.service", "session-*.scope", "systemd-udevd*",
+               "proc-sys-fs-binfmt_misc.automount",
                "systemd-journald*.socket", "systemd-journald*.service")
 
 
@@ -162,11 +163,19 @@ class Machine:
             require(not os.path.lexists(name), "modem driver/node/boot latch present; t3 owns modem state")
         require(not any(task[4] in MODEM_NAMES for task in self.tasks()), "modem process still active")
 
-    def watchdogs_idle(self):
+    def watchdogs_idle(self, watchdogs=Path("/sys/class/watchdog")):
         require(self.ctl("show", "--property=RuntimeWatchdogUSec", "--value") in {"0", "0us"},
                 "PID 1 has a runtime watchdog")
-        for dev in Path("/sys/class/watchdog").glob("watchdog*"):
-            require((dev / "state").read_text().strip() == "inactive", f"{dev.name} active or unknown")
+        params = "/sys/module/watchdog/parameters"
+        args = self.text("/proc/cmdline").split()
+        require(not any(arg.startswith(("watchdog.open_timeout=", "watchdog.handle_boot_enabled=")) for arg in args) and
+                self.text(f"{params}/handle_boot_enabled").strip() == "Y" and
+                self.text(f"{params}/open_timeout").strip() == "0", "indefinite kernel watchdog handling unconfirmed")
+        nodes = []
+        for dev in watchdogs.glob("watchdog*"):
+            nodes.append((dev / "device/of_node").resolve(strict=True).name)
+            require((dev / "state").read_text().strip() == "inactive", f"{dev.name} is userspace-active or unknown")
+        require(sorted(nodes) == ["watchdog@200c4000", "watchdog@200c5000"], "Rango watchdog inventory incomplete")
 
     def quiet_jobs(self):
         require(not self.ctl("list-jobs", "--no-legend"), "systemd still has pending jobs")
@@ -289,7 +298,7 @@ def run(machine, action):
         else:
             require(root.is_mode("rw" if record["was_rw"] else "ro"), "root mode is inconsistent")
         STATE.unlink()
-        print("Original root mode verified. Linux remains in maintenance; services were not started.")
+        print("Original root mode verified. Linux remains in maintenance. Boot services were not replayed.")
         return
 
     require(not record, "prior request state exists; inspect and use resume on this console")
