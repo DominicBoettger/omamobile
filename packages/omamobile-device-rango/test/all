@@ -6,6 +6,13 @@ pkg_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 script=$pkg_dir/bin/laguna-hyprland-session
 chromium_wrap=$pkg_dir/bin/chromium
 
+grep -qx 'provides=(omamobile-device omamobile-modem-policy)' "$pkg_dir/PKGBUILD" \
+  || { echo "not ok - rango package provides the modem runtime policy" >&2; exit 1; }
+! grep -q 'omamobile-sitd-policy' "$pkg_dir/PKGBUILD" \
+  || { echo "not ok - Rango has not verified the SIT/audio policy" >&2; exit 1; }
+! rg -q 'omamobile-modem-boot.target|omamobile-modem.service' "$pkg_dir/install" "$pkg_dir/vendor" \
+  || { echo "not ok - Rango must not enable/start the modem" >&2; exit 1; }
+
 bash -n "$script"
 bash -n "$chromium_wrap"
 python3 -B -c 'import ast, pathlib, sys; ast.parse(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"), filename=sys.argv[1])' "$pkg_dir/bin/rango-lid-state"

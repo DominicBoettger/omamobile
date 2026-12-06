@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-device-rango
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=4
+pkgrel=5
 pkgdesc="Omamobile support for the Google Pixel 10 Pro Fold (rango): dual-panel Hyprland session, Hall/lid state helper, PowerVR GPU firmware bind fallback, and kernel module autoloading"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
@@ -12,7 +12,9 @@ optdepends=(
   'bluez-utils: btmgmt tool for bootloader Bluetooth address provisioning'
   'chromium: default Wayland web browser for agent OAuth and web apps'
 )
-provides=(omamobile-device)
+# This device package's modem path is manual and guarded: no modem boot target
+# is enabled here. It provides only the runtime's device-policy capability.
+provides=(omamobile-device omamobile-modem-policy)
 conflicts=(omamobile-device)
 
 package() {
