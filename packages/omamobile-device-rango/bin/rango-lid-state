@@ -2,6 +2,7 @@
 """Print Pixel 10 Pro Fold (rango) Hall/lid switch state: 'closed' or 'open'."""
 
 import array
+import argparse
 import fcntl
 import re
 from pathlib import Path
@@ -27,15 +28,22 @@ def find_gpio_keys_event():
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--strict", action="store_true", help="fail if the Hall switch cannot be read")
+    args = parser.parse_args()
     dev = find_gpio_keys_event()
     if dev is None:
+        if args.strict:
+            parser.exit(1, "Could not locate the Rango Hall switch\n")
         print("open")
         return
     buf = array.array("B", [0] * 8)
     try:
         with dev.open("rb") as fh:
             fcntl.ioctl(fh, EVIOCGSW_8, buf)
-    except OSError:
+    except OSError as err:
+        if args.strict:
+            parser.exit(1, f"Could not read the Rango Hall switch: {err}\n")
         print("open")
         return
     print("closed" if (buf[0] & 1) else "open")
