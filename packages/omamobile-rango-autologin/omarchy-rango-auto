@@ -1,0 +1,139 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: MIT
+# SDDM session entry for Rango: start the PowerVR profile when its preflight
+# passes, and fall back to the software session on a refused or failed start.
+set -euo pipefail
+exec > >(/usr/bin/systemd-cat -t rango-normal-start) 2>&1
+
+profile=/usr/lib/omamobile/rango-powervr-session
+if ! "$profile/preflight" >/dev/null; then
+    printf '%s\n' RANGO_AUTO_SOFTWARE_PREFLIGHT_FALLBACK
+    exec /usr/bin/uwsm start -g -1 -e -D Hyprland hyprland.desktop
+fi
+
+# Check before handing the session to UWSM, and again after any early failure.
+# Include teardown so the software launch cannot race old session cleanup.
+session_in_progress() {
+    local units
+    if ! units=$(/usr/bin/timeout 3 /usr/bin/systemctl --user list-units \
+        --state=active,activating,deactivating,reloading --no-legend --plain --no-pager \
+        'wayland-session*.target' 'wayland-session-bindpid@*.service' \
+        'wayland-wm@*.service' 'wayland-wm-env@*.service' \
+        'graphical-session*.target'); then
+        return 2
+    fi
+    [[ -n $units ]]
+}
+
+if session_in_progress; then
+    printf '%s\n' RANGO_AUTO_SESSION_ALREADY_PRESENT >&2
+    exit 1
+else
+    check=$?
+    if (( check != 1 )); then
+        printf '%s\n' RANGO_AUTO_SESSION_STATE_UNAVAILABLE >&2
+        exit 1
+    fi
+fi
+
+# UWSM can return zero when its compositor exits with an error. Read only
+# user-manager records for the expected unit and this exact launch interval.
+wm_unit='wayland-wm@run\x2dsession.service'
+cursor=$(/usr/bin/timeout 3 /usr/bin/journalctl --user -b -n1 --show-cursor -o cat --no-pager |
+    /usr/bin/sed -n 's/^-- cursor: //p' || :)
+unit_exit() {
+    [[ -n $cursor && $cursor != *$'\n'* ]] || return 1
+    /usr/bin/timeout 3 /usr/bin/journalctl --user -b --after-cursor="$cursor" \
+        --no-pager -o json "_UID=$UID" _COMM=systemd _SYSTEMD_USER_UNIT=init.scope "USER_UNIT=$wm_unit" |
+        /usr/bin/jq -ers '
+            [.[] | select(.MESSAGE_ID == "7d4958e842da4a758f6c1cdc7b36dcc5"
+                           and .JOB_TYPE == "start")] as $start |
+            [.[] | select(.MESSAGE_ID == "98e322203f7a4ed290d09fe03c09fe15")] as $exit |
+            select(($start | length) == 1 and ($exit | length) == 1) |
+            $start[0] as $a | $exit[0] as $b |
+            select(($a.USER_INVOCATION_ID | type) == "string"
+                   and ($a.USER_INVOCATION_ID | test("^[a-f0-9]{32}$"))
+                   and $a.USER_INVOCATION_ID == $b.USER_INVOCATION_ID
+                   and ($a._PID | type) == "string" and $a._PID == $b._PID
+                   and ($a.__MONOTONIC_TIMESTAMP | tonumber) < ($b.__MONOTONIC_TIMESTAMP | tonumber)
+                   and $b.EXIT_CODE == "exited"
+                   and ($b.EXIT_STATUS | type) == "string"
+                   and ($b.EXIT_STATUS | test("^[1-9][0-9]{0,2}$"))
+                   and ($b.EXIT_STATUS | tonumber) < 128) |
+            select(all(.[]; .JOB_TYPE != "stop"
+                       or .USER_INVOCATION_ID != $a.USER_INVOCATION_ID
+                       or (.__MONOTONIC_TIMESTAMP | tonumber) > ($b.__MONOTONIC_TIMESTAMP | tonumber))) |
+            $b.EXIT_STATUS'
+}
+
+printf '%s\n' RANGO_AUTO_POWERVR
+started=$SECONDS
+cancelled=0
+child=
+witness=
+cancel() {
+    cancelled=$1
+    if [[ -n $witness ]]; then kill -TERM "$witness" 2>/dev/null || :; fi
+    if [[ -n $child ]]; then kill -TERM "$child" 2>/dev/null || :; fi
+}
+trap 'cancel 143' TERM
+trap 'cancel 129' HUP
+trap 'cancel 130' INT
+export OMAMOBILE_RANGO_NATIVE_120=0
+"$profile/start" "$@" <&0 &
+child=$!
+/usr/bin/python3 /usr/lib/omamobile/rango-autologin/startup-display-witness.py --launcher-pid "$child" &
+witness=$!
+if (( cancelled != 0 )); then kill -TERM "$child" 2>/dev/null || :; fi
+status=0
+wait "$child" || status=$?
+if (( cancelled != 0 )); then
+    wait "$child" 2>/dev/null || :
+    wait "$witness" 2>/dev/null || :
+    exit "$cancelled"
+fi
+child=
+witness_status=0
+wait "$witness" || witness_status=$?
+witness=
+if (( cancelled != 0 )); then exit "$cancelled"; fi
+case "$witness_status" in
+    0) printf '%s\n' RANGO_AUTO_DISPLAY_ADVANCING ;;
+    42) printf '%s\n' RANGO_AUTO_DISPLAY_STALLED ;;
+    *) printf 'RANGO_AUTO_DISPLAY_OBSERVER_STATUS=%s\n' "$witness_status" ;;
+esac
+
+elapsed=$((SECONDS - started))
+if (( status == 0 && witness_status != 42 )); then
+    if (( elapsed >= 25 )) || ! compositor_status=$(unit_exit); then exit 0; fi
+    if (( cancelled != 0 )); then exit "$cancelled"; fi
+    printf 'RANGO_AUTO_COMPOSITOR_EXIT status=%s\n' "$compositor_status" >&2
+    status=$compositor_status
+fi
+printf 'RANGO_AUTO_POWERVR_EXIT status=%d elapsed_s=%d\n' "$status" "$elapsed" >&2
+# Ignore signals and failures later in a running desktop session.
+if (( witness_status != 42 && (status >= 128 || elapsed >= 25) )); then exit "$status"; fi
+
+for _ in {1..15}; do
+    if (( cancelled != 0 )); then exit "$cancelled"; fi
+    if session_in_progress; then
+        sleep .2
+        continue
+    else
+        check=$?
+    fi
+    if (( check != 1 || cancelled != 0 )); then
+        if (( cancelled != 0 )); then exit "$cancelled"; fi
+        printf '%s\n' RANGO_AUTO_SESSION_STATE_UNAVAILABLE >&2
+        exit "$status"
+    fi
+    unset OMAMOBILE_RANGO_NATIVE_120
+    if (( witness_status == 42 )); then
+        printf '%s\n' RANGO_AUTO_SOFTWARE_DISPLAY_FALLBACK
+    else
+        printf '%s\n' RANGO_AUTO_SOFTWARE_EARLY_EXIT_FALLBACK
+    fi
+    exec /usr/bin/uwsm start -g -1 -e -D Hyprland hyprland.desktop
+done
+printf '%s\n' RANGO_AUTO_TEARDOWN_INCOMPLETE >&2
+exit "$status"

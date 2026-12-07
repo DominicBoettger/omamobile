@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Omarchy (Rango PowerVR)
+Comment=Omarchy Hyprland with the Rango PowerVR profile; the software session if its start fails
+Exec=/usr/lib/omamobile/rango-autologin/omarchy-rango-auto
+TryExec=/usr/lib/omamobile/rango-autologin/omarchy-rango-auto
+Type=Application

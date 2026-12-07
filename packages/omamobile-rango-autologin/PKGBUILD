@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-rango-autologin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Rango automatic login that prefers the PowerVR session and falls back to software'
+arch=(any)
+url='https://github.com/derekross/omamobile'
+license=(MIT)
+depends=(bash coreutils jq python sddm sed systemd uwsm)
+optdepends=('omamobile-rango-powervr-session: the PowerVR profile this login prefers')
+
+package() {
+  local lib=usr/lib/omamobile/rango-autologin
+  install -Dm755 "$startdir/omarchy-rango-auto" "$pkgdir/$lib/omarchy-rango-auto"
+  install -Dm644 "$startdir/startup-display-witness.py" "$pkgdir/$lib/startup-display-witness.py"
+  install -Dm644 "$startdir/omarchy-rango-auto.desktop" \
+    "$pkgdir/usr/share/wayland-sessions/omarchy-rango-auto.desktop"
+  install -Dm755 "$startdir/rango-session-default" "$pkgdir/usr/bin/rango-session-default"
+}
