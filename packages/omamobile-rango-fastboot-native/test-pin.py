@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Exercise the complete helper notes pin without reading a live target."""
+
+from pathlib import Path
+import runpy
+import stat
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+here = Path(__file__).resolve().parent
+code = runpy.run_path(str(here / "rango-fastboot-native"))
+Refused = code["Refused"]
+boot = "bc5cda8f-1021-47d3-bcda-623718c4405f"
+
+
+class NotesPinTests(unittest.TestCase):
+    def test_exact_d120_notes_preserve_guarded_slot_b_identity(self):
+        notes = bytes.fromhex((here / "kernel.notes.hex").read_text())
+        baseline_notes = bytes.fromhex((here / "kernel-99fab-test.notes.hex").read_text())
+        old_d120_notes = bytes.fromhex((here / "kernel-d120-previous-test.notes.hex").read_text())
+        neutral_notes = bytes.fromhex((here / "kernel-d120-neutral-test.notes.hex").read_text())
+        self.assertEqual(code["PAIRED_NOTES"], notes)
+        machine = code["Machine"]()
+        dt = "/sys/firmware/devicetree/base"
+        scratch = f"{dt}/soc/spmi@53f1000/max77779sp@1"
+        note_path = "/sys/kernel/notes"
+        values = {note_path: notes, f"{dt}/compatible": b"google,lga-rango\0google,lga\0",
+                  f"{scratch}/compatible": b"maxim,max77779sp-spmi\0",
+                  f"{scratch}/reg": b"\0\0\0\x01\0\0\0\0"}
+        machine.bytes = values.__getitem__
+        machine.text = Mock(return_value=boot + "\n")
+        os_fixture = Mock()
+        os_fixture.uname.return_value = SimpleNamespace(machine="aarch64")
+        os_fixture.geteuid.return_value = 0
+        os_fixture.getpid.return_value = 7
+        os_fixture.path.samefile.return_value = True
+        bootconfig = Mock()
+        bootconfig.exists.return_value = True
+        bootconfig.read_text.return_value = 'androidboot.slot_suffix = "_b"\n'
+        marker = Mock()
+        marker.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG, st_uid=0)
+        marker.read_text.return_value = boot + "\n"
+        path = {"/proc/bootconfig": bootconfig, "/var/lib/omamobile/root-boot-pending": marker}
+        with patch.dict(code["Machine"].identity.__globals__, os=os_fixture, Path=path.__getitem__):
+            self.assertEqual(machine.identity(), boot)
+            for other in (bytes.fromhex((here / "kernel-e28-test.notes.hex").read_text()), baseline_notes, old_d120_notes, neutral_notes, notes[:-1], notes + b"\0", notes[:-1] + bytes([notes[-1] ^ 1])):
+                with self.subTest(notes=other.hex()):
+                    values[note_path] = other
+                    with self.assertRaisesRegex(Refused, "kernel is not the paired RSBM build"):
+                        machine.identity()
+            values[note_path] = notes
+            bootconfig.read_text.return_value = 'androidboot.slot_suffix = "_a"\n'
+            with self.assertRaisesRegex(Refused, "requires a bootloader-reported guarded Slot B"):
+                machine.identity()
+            bootconfig.read_text.return_value = 'androidboot.slot_suffix = "_b"\n'
+            marker.read_text.return_value = "prior boot\n"
+            with self.assertRaisesRegex(Refused, "guarded boot marker is missing or different"):
+                machine.identity()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

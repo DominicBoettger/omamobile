@@ -1,0 +1,9 @@
+[Unit]
+Description=Rango USB proof socket lease
+DefaultDependencies=no
+
+[Service]
+Type=exec
+ExecStartPre=/usr/bin/python3 /run/rango-fastboot-return/rango-acm-rendezvous.py verify-proof-profile
+ExecStart=/usr/bin/sleep 30
+TimeoutStopSec=3s

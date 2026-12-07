@@ -1,0 +1,14 @@
+[Unit]
+Description=Single fixed Rango USB SSH proof
+DefaultDependencies=no
+BindsTo=rango-return-proof-lease.service
+After=rango-return-proof-lease.service
+PartOf=rango-return-proof.socket
+
+[Service]
+ExecStart=/usr/bin/sshd -i -f /run/rango-fastboot-return/proof-sshd.conf
+StandardInput=socket
+StandardOutput=socket
+StandardError=null
+RuntimeMaxSec=15s
+TimeoutStopSec=3s

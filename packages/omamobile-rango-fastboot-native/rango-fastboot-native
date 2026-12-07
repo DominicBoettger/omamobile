@@ -6,13 +6,16 @@ import ctypes
 from dataclasses import dataclass
 import errno
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import stat
 import subprocess
 import sys
+import time
 
 
 CONSOLE = "rango-fastboot-console.service"
@@ -22,9 +25,8 @@ CONSOLE_CGROUP = f"0::/system.slice/{CONSOLE}"
 RUN = Path("/run/rango-fastboot-native")
 STATE = RUN / "root.json"
 PAIRED_NOTES = bytes.fromhex(
-    "0600000001000000000100004c696e7578000000000000000600000004000000"
-    "010100004c696e757800000000000000040000001400000003000000474e5500"
-    "547cbaf7d8e3bfed46885fb988c3eadb0c4e3f00"
+    "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
+    "00040000001400000003000000474e5500e2943859c55e158611722770ca2117f015a03807"
 )
 PSEUDO = frozenset({"binfmt_misc", "bpf", "cgroup2", "configfs", "debugfs", "devpts", "devtmpfs", "fusectl",
                     "hugetlbfs", "mqueue", "proc", "pstore", "ramfs", "securityfs",
@@ -36,10 +38,23 @@ MODEM_UNITS = ("omamobile-modem*", "ModemManager*", "ofono*", "rild*")
 MODEM_NAMES = {"cbd", "rfsd", "rild", "ModemManager", "ofonod"}
 DRAIN_UNITS = ("user@*.service", "user-runtime-dir@*.service", "session-*.scope", "systemd-udevd*",
                "proc-sys-fs-binfmt_misc.automount",
-               "systemd-journald*.socket", "systemd-journald*.service")
+               "systemd-journald*.socket", "systemd-journald*.service",
+               "systemd-rfkill.socket", "systemd-rfkill.service")
+RFKILL_UNITS = ("systemd-rfkill.socket", "systemd-rfkill.service")
+RFKILL_MARKER = "rfkill-inhibit"
+RFKILL_DROPIN = "90-rango-maintenance.conf"
+RFKILL_DROPIN_HASH = "a5d54f2104cefe42bb236ae500cc105608b7e792b6feb35fa5f2694eed866892"
+RFKILL_FRAGMENTS = {
+    "systemd-rfkill.socket": "5cda320376c6bcb9c5b75637d01507ece1100b0d352dd5be2bc0416c2a63e2af",
+    "systemd-rfkill.service": "67b1a02491c8bd69f79c474e7aa0c9d5b7de91e1e0d2032ee6b790859838d548",
+}
 
 
 class Refused(RuntimeError):
+    pass
+
+
+class ActivationRefused(Refused):
     pass
 
 
@@ -103,6 +118,36 @@ class Machine:
                         *patterns)
         return [line.split()[0] for line in rows.splitlines()]
 
+    def rfkill_status(self):
+        return {unit: self.ctl("show", "-p", "ActiveState", "-p", "SubState", "-p", "Job",
+                               "-p", "InvocationID", "-p", "ActiveEnterTimestampMonotonic",
+                               "-p", "InactiveEnterTimestampMonotonic", unit)
+                for unit in RFKILL_UNITS}
+
+    def stop_maintenance_units(self, units):
+        return subprocess.run(["/usr/bin/systemctl", "--no-pager", "--show-transaction", "stop", *units],
+                              capture_output=True, text=True, timeout=120)
+
+    def verify_rfkill_conditions(self):
+        directory = Path("/usr/lib/systemd/system")
+        for unit, pin in RFKILL_FRAGMENTS.items():
+            path = directory / unit
+            dropin = directory / f"{unit}.d" / RFKILL_DROPIN
+            require(hashlib.sha256(path.read_bytes()).hexdigest() == pin and
+                    hashlib.sha256(dropin.read_bytes()).hexdigest() == RFKILL_DROPIN_HASH,
+                    f"rfkill fragment or maintenance drop-in differs: {unit}")
+            properties = dict(line.split("=", 1) for line in self.ctl(
+                "show", "-p", "LoadState", "-p", "FragmentPath", "-p", "DropInPaths", "-p",
+                "NeedDaemonReload", unit).splitlines())
+            require(properties == {"LoadState": "loaded", "FragmentPath": str(path),
+                                   "DropInPaths": str(dropin), "NeedDaemonReload": "no"},
+                    f"effective rfkill units or drop-ins differ: {unit}")
+            object_path = "/org/freedesktop/systemd1/unit/" + unit.replace("-", "_2d").replace(".", "_2e")
+            loaded = json.loads(subprocess.check_output(
+                ["/usr/bin/busctl", "--json=short", "get-property", "org.freedesktop.systemd1", object_path,
+                 "org.freedesktop.systemd1.Unit", "Conditions"], timeout=5))
+            verify_loaded_conditions(loaded)
+
     def tasks(self):
         for path in Path("/proc").glob("[0-9]*/stat"):
             try:
@@ -156,11 +201,11 @@ class Machine:
                 "sulogin requires an unlocked root password")
 
     def idle_modem(self):
-        require(not self.active_units(*MODEM_UNITS), "modem unit active or changing; t3 owns modem state")
+        require(not self.active_units(*MODEM_UNITS), "modem unit active or changing")
         for name in ("/dev/umts_boot0", "/dev/umts_rfs0", "/sys/module/cpif",
                      "/sys/module/shm_ipc", "/sys/module/pcie_gs201_cp",
                      "/run/omamobile-modem/profile-started"):
-            require(not os.path.lexists(name), "modem driver/node/boot latch present; t3 owns modem state")
+            require(not os.path.lexists(name), "modem driver/node/boot latch present")
         require(not any(task[4] in MODEM_NAMES for task in self.tasks()), "modem process still active")
 
     def watchdogs_idle(self, watchdogs=Path("/sys/class/watchdog")):
@@ -182,9 +227,13 @@ class Machine:
         require(self.ctl("show", "--property=ActiveState", "--value", "shutdown.target") == "inactive",
                 "systemd shutdown is in progress")
 
-    def quiet_activation(self):
-        require(not self.active_units("*.socket", "*.timer", "*.path", "*.automount"),
-                "activation units still active after isolation")
+    def quiet_activation(self, phase):
+        blockers = self.active_units("*.socket", "*.timer", "*.path", "*.automount")
+        if blockers:
+            # Keep the phase and count inside the signed ACM diagnostic's 240-character limit.
+            names = ", ".join(name if len(name) <= 64 else name[:61] + "..." for name in blockers[:2])
+            more = f" (+{len(blockers) - 2} more)" if len(blockers) > 2 else ""
+            raise ActivationRefused(f"{phase}: activation units still active ({len(blockers)}): {names}{more}")
 
     def only_console_processes(self):
         allowed = {1}
@@ -275,6 +324,108 @@ def current_root(machine, record, before_drain=False):
     return root
 
 
+def verify_loaded_conditions(loaded):
+    expected = {("ConditionPathExists", False, True, "/etc/initrd-release"),
+                ("ConditionPathExists", False, True, f"/run/rango-fastboot-native/{RFKILL_MARKER}")}
+    require(loaded.get("type") == "a(sbbsi)" and len(loaded["data"]) == len(expected) and
+            {tuple(condition[:4]) for condition in loaded["data"]} == expected,
+            "loaded rfkill condition differs or is missing")
+
+
+def rfkill_marker_bytes(record):
+    require(isinstance(record.get("rfkill_inhibit"), str) and
+            re.fullmatch(r"[0-9a-f]{64}", record["rfkill_inhibit"]), "missing rfkill inhibition owner")
+    return f"{record['boot']} {record['rfkill_inhibit']}\n".encode("ascii")
+
+
+def arm_rfkill_marker(record):
+    pending = RUN / ".rfkill-inhibit.pending"
+    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(rfkill_marker_bytes(record))
+        os.link(pending, RUN / RFKILL_MARKER, follow_symlinks=False)
+    finally:
+        pending.unlink()
+
+
+def verify_rfkill_marker(record):
+    marker = RUN / RFKILL_MARKER
+    with os.fdopen(os.open(marker, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as file:
+        metadata = os.fstat(file.fileno())
+        require(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == os.geteuid() and
+                stat.S_IMODE(metadata.st_mode) == 0o600 and file.read(160) == rfkill_marker_bytes(record),
+                "rfkill inhibition marker does not belong to this restore record")
+
+
+def release_rfkill_marker(record):
+    try:
+        verify_rfkill_marker(record)
+    except FileNotFoundError:
+        return
+    (RUN / RFKILL_MARKER).unlink()
+
+
+def drain_with_rfkill(machine, boot):
+    listed = machine.active_units(*DRAIN_UNITS)
+    requested = list(dict.fromkeys([*listed, *RFKILL_UNITS]))
+    evidence = {"boot": boot, "invocation": os.environ.get("INVOCATION_ID", ""),
+                "listed": listed, "requested": requested, "before_ns": time.monotonic_ns(),
+                "before": machine.rfkill_status()}
+    write_return_record("rfkill-drain.json", evidence)
+    result = machine.stop_maintenance_units(requested)
+    evidence.update({"returncode": result.returncode, "stdout": result.stdout[:8192], "stderr": result.stderr[:8192],
+                     "after_ns": time.monotonic_ns(), "after": machine.rfkill_status()})
+    write_return_record("rfkill-drain.json", evidence)
+    result.check_returncode()
+
+
+def write_return_record(name, record):
+    pending = RUN / f".{name}.pending"
+    pending.write_text(json.dumps(record) + "\n")
+    os.replace(pending, RUN / name)
+
+
+def recorded_outcome(boot, outcome, restore_bytes, phase=None):
+    invocation = os.environ.get("INVOCATION_ID", "")
+    if re.fullmatch(r"[0-9a-f]{32}", invocation):
+        write_return_record("return-outcome.json", {"boot": boot, "outcome": outcome, "phase": phase,
+                                                    "request": invocation,
+                                                    "restore": hashlib.sha256(restore_bytes).hexdigest()})
+
+
+def activation_guard(machine, boot, phase):
+    try:
+        machine.quiet_activation(phase)
+    except ActivationRefused:
+        recorded_outcome(boot, "pre-rsbm-refusal", STATE.read_bytes(), phase)
+        try:
+            evidence = json.loads((RUN / "rfkill-drain.json").read_bytes())
+            if evidence.get("boot") == boot and evidence.get("invocation") == os.environ.get("INVOCATION_ID", ""):
+                evidence.update({"refused_ns": time.monotonic_ns(), "refused_phase": phase,
+                                 "at_refusal": machine.rfkill_status()})
+                write_return_record("rfkill-drain.json", evidence)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        raise
+
+
+def return_receipt(boot, record, restore_bytes):
+    invocation = os.environ.get("INVOCATION_ID", "")
+    if not record["was_rw"] or not re.fullmatch(r"[0-9a-f]{32}", invocation):
+        return
+    try:
+        outcome = json.loads((RUN / "return-outcome.json").read_bytes())
+    except (OSError, ValueError):
+        return
+    if (isinstance(outcome, dict) and outcome.get("boot") == boot and outcome.get("outcome") == "pre-rsbm-refusal" and
+            outcome.get("phase") in ("after drain", "after root read-only verification") and
+            outcome.get("restore") == hashlib.sha256(restore_bytes).hexdigest() and
+            isinstance(outcome.get("request"), str) and re.fullmatch(r"[0-9a-f]{32}", outcome["request"])):
+        write_return_record("return-resume.json", {**outcome, "resume": invocation, "mount": record["mount"],
+                                                    "flags": record["flags"]})
+
+
 def run(machine, action):
     boot = machine.identity()
     if action == "prepare":
@@ -291,32 +442,41 @@ def run(machine, action):
     record = read_state()
     if action == "resume":
         require(record and record["boot"] == boot, "no restore record for this boot")
+        restore_bytes = STATE.read_bytes()
         root = current_root(machine, record, before_drain=True)
         if record["was_rw"] and root.is_mode("ro"):
             machine.remount(record["flags"], read_only=False)
             require(current_root(machine, record).is_mode("rw"), "root RW restore not verified")
         else:
             require(root.is_mode("rw" if record["was_rw"] else "ro"), "root mode is inconsistent")
+        release_rfkill_marker(record)
         STATE.unlink()
+        return_receipt(boot, record, restore_bytes)
         print("Original root mode verified. Linux remains in maintenance. Boot services were not replayed.")
         return
 
     require(not record, "prior request state exists; inspect and use resume on this console")
+    require(not os.path.lexists(RUN / RFKILL_MARKER), "prior rfkill inhibition marker exists")
+    for name in ("return-outcome.json", "return-resume.json"):
+        (RUN / name).unlink(missing_ok=True)
     machine.idle_modem()
     machine.watchdogs_idle()
     machine.quiet_jobs()
     root = machine.root(before_drain=True)
     require(root.is_mode("rw") or root.is_mode("ro"), "root mount and superblock have different write modes")
-    record = {"boot": boot, "mount": root.identity, "flags": root.flags, "was_rw": root.is_mode("rw")}
+    machine.verify_rfkill_conditions()
+    record = {"boot": boot, "mount": root.identity, "flags": root.flags, "was_rw": root.is_mode("rw"),
+              "rfkill_inhibit": secrets.token_hex(32)}
     save_state(record)
+    arm_rfkill_marker(record)
+    verify_rfkill_marker(record)
     machine.ctl("isolate", TARGET)
     require(machine.active_units(TARGET) == [TARGET], "maintenance target not active")
     machine.idle_modem()
-    drain = machine.active_units(*DRAIN_UNITS)
-    if drain:
-        machine.ctl("stop", *drain)
+    drain_with_rfkill(machine, boot)
     machine.quiet_jobs()
-    machine.quiet_activation()
+    verify_rfkill_marker(record)
+    activation_guard(machine, boot, "after drain")
     machine.only_console_processes()
     machine.watchdogs_idle()
     current_root(machine, record)
@@ -325,10 +485,12 @@ def run(machine, action):
         machine.remount(record["flags"], read_only=True)
     require(current_root(machine, record).is_mode("ro"), "root read-only state not verified")
     machine.quiet_jobs()
-    machine.quiet_activation()
+    verify_rfkill_marker(record)
+    activation_guard(machine, boot, "after root read-only verification")
     machine.only_console_processes()
     machine.identity()
     machine.console()
+    recorded_outcome(boot, "restart2-entered", STATE.read_bytes())
     machine.restart2()
 
 

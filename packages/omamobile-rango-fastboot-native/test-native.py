@@ -4,8 +4,10 @@
 
 import ctypes
 import errno
+import json
 import pathlib
 import runpy
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -18,6 +20,8 @@ Refused = code["Refused"]
 target = code["TARGET"]
 console = code["CONSOLE"]
 boot = "bc5cda8f-1021-47d3-bcda-623718c4405f"
+ACTIVATION_PATTERNS = ("*.socket", "*.timer", "*.path", "*.automount")
+RFKILL_UNITS = ("systemd-rfkill.socket", "systemd-rfkill.service")
 
 
 class HandedToKernel(Exception):
@@ -35,6 +39,8 @@ class Fixture:
         self.swap = False
         self.survivors = False
         self.peer_active = False
+        self.activation_results = []
+        self.rfkill_active = ()
         self.restart_error = None
         self.console_ready = True
 
@@ -62,13 +68,16 @@ class Fixture:
         if self.fault == "jobs":
             raise Refused("pending job")
 
-    def quiet_activation(self):
-        if self.peer_active:
-            raise Refused("pending activator")
+    quiet_activation = code["Machine"].quiet_activation
 
     def active_units(self, *units):
+        if units == ACTIVATION_PATTERNS:
+            if self.peer_active:
+                return ["fixture.socket"]
+            return self.activation_results.pop(0) if self.activation_results else []
         if units == code["DRAIN_UNITS"]:
-            return ["user@1000.service", "user-runtime-dir@1000.service", "session-4.scope", "systemd-journald.socket"]
+            return ["user@1000.service", "user-runtime-dir@1000.service", "session-4.scope",
+                    "systemd-journald.socket", *[unit for unit in self.rfkill_active if unit in units]]
         return [units[0]]
 
     def only_console_processes(self):
@@ -79,6 +88,17 @@ class Fixture:
         self.events.append(arguments)
         if self.fault == "isolate" and arguments[0] == "isolate":
             raise Refused("isolation failed")
+
+    def verify_rfkill_conditions(self):
+        if self.fault == "rfkill-profile":
+            raise Refused("loaded rfkill condition differs or is missing")
+
+    def rfkill_status(self):
+        return {unit: "ActiveState=inactive" for unit in RFKILL_UNITS}
+
+    def stop_maintenance_units(self, units):
+        self.ctl("stop", *units)
+        return subprocess.CompletedProcess(units, 0, "Enqueued rfkill stop", "")
 
     def root(self, before_drain=False):
         if self.swap or self.fault == "mounts":
@@ -127,8 +147,80 @@ class NativeTests(unittest.TestCase):
             run(self.m, "request")
         self.assertEqual(self.m.events, [("isolate", target),
                          ("stop", "user@1000.service", "user-runtime-dir@1000.service", "session-4.scope",
-                          "systemd-journald.socket"),
+                          "systemd-journald.socket", *RFKILL_UNITS),
                          ("syncfs",), ("remount", "ro"), ("RESTART2", "bootloader")])
+
+    def test_exact_rfkill_socket_and_service_are_drained_together(self):
+        baseline = ("user@*.service", "user-runtime-dir@*.service", "session-*.scope", "systemd-udevd*",
+                    "proc-sys-fs-binfmt_misc.automount", "systemd-journald*.socket", "systemd-journald*.service")
+        self.assertEqual(code["DRAIN_UNITS"], baseline + RFKILL_UNITS)
+        self.m.rfkill_active = RFKILL_UNITS
+        with self.assertRaises(HandedToKernel):
+            run(self.m, "request")
+        self.assertEqual(self.m.events[1][-2:], RFKILL_UNITS)
+        self.assertEqual(self.m.events[1][0], "stop")
+        self.assertEqual(self.m.events[2:], [("syncfs",), ("remount", "ro"), ("RESTART2", "bootloader")])
+
+    def test_inhibition_is_armed_before_isolate_and_owned_until_resume(self):
+        marker = self.state.parent / code["RFKILL_MARKER"]
+        invoke = self.m.ctl
+
+        def verify_before_isolate(*args):
+            if args[0] == "isolate":
+                self.assertEqual(marker.read_bytes(), code["rfkill_marker_bytes"](
+                    json.loads(self.state.read_bytes())))
+            invoke(*args)
+
+        self.m.ctl = verify_before_isolate
+        self.m.activation_results = [["systemd-rfkill.socket"]]
+        with self.assertRaises(Refused):
+            run(self.m, "request")
+        trace = json.loads((self.state.parent / "rfkill-drain.json").read_bytes())
+        self.assertNotIn("systemd-rfkill.socket", trace["listed"])
+        self.assertEqual(trace["requested"][-2:], list(RFKILL_UNITS))
+        self.assertEqual(trace["returncode"], 0)
+        self.assertIn("Enqueued rfkill stop", trace["stdout"])
+        self.assertTrue(marker.exists())
+        self.assertNotIn(("RESTART2", "bootloader"), self.m.events)
+        run(self.m, "resume")
+        self.assertFalse(marker.exists())
+        self.assertFalse(self.state.exists())
+        self.assertFalse(any(action[0] == "start" for action in self.m.events))
+
+    def test_missing_conditions_and_foreign_marker_refuse_without_mutation(self):
+        marker = self.state.parent / code["RFKILL_MARKER"]
+        self.m.fault = "rfkill-profile"
+        with self.assertRaisesRegex(Refused, "loaded rfkill condition"):
+            run(self.m, "request")
+        self.assertEqual(self.m.events, [])
+        self.assertFalse(self.state.exists())
+        self.m.fault = None
+        marker.write_text("external owner\n")
+        with self.assertRaisesRegex(Refused, "prior rfkill inhibition marker"):
+            run(self.m, "request")
+        self.assertEqual(marker.read_text(), "external owner\n")
+        self.assertFalse(self.state.exists())
+
+    def test_resume_restores_root_but_does_not_remove_replaced_marker(self):
+        self.m.activation_results = [[], ["systemd-rfkill.socket"]]
+        with self.assertRaises(Refused):
+            run(self.m, "request")
+        marker = self.state.parent / code["RFKILL_MARKER"]
+        marker.write_text("external owner\n")
+        with self.assertRaisesRegex(Refused, "does not belong"):
+            run(self.m, "resume")
+        self.assertEqual(self.m.mode, "rw")
+        self.assertTrue(self.state.exists())
+        self.assertEqual(marker.read_text(), "external owner\n")
+
+    def test_loaded_rfkill_condition_requires_exact_negation_without_trigger(self):
+        expected = [["ConditionPathExists", False, True, "/etc/initrd-release", 0],
+                    ["ConditionPathExists", False, True, "/run/rango-fastboot-native/rfkill-inhibit", 0]]
+        code["verify_loaded_conditions"]({"type": "a(sbbsi)", "data": expected})
+        for modified in (expected[:1], [expected[0], ["ConditionPathExists", True, True, expected[1][3], 0]],
+                         [expected[0], ["ConditionPathExists", False, False, expected[1][3], 0]]):
+            with self.assertRaisesRegex(Refused, "loaded rfkill condition differs"):
+                code["verify_loaded_conditions"]({"type": "a(sbbsi)", "data": modified})
 
     def test_early_refusals_do_not_drain_or_request(self):
         for attr, value in (("console_ready", False), ("modem", True), ("watchdog", True), ("swap", True),
@@ -161,6 +253,64 @@ class NativeTests(unittest.TestCase):
                     run(m, "request")
                 self.assertNotIn(("RESTART2", "bootloader"), m.events)
                 run(m, "resume")
+                self.assertFalse(self.state.exists())
+
+    def test_activation_guard_refuses_in_both_phases(self):
+        cases = (
+            ("after drain", "rw", [["systemd-journald-dev-log.socket"]]),
+            ("after root read-only verification", "ro", [[], ["systemd-udevd-kernel.socket"]]),
+        )
+        for phase, mode, scans in cases:
+            with self.subTest(phase=phase):
+                m = Fixture()
+                m.activation_results = scans.copy()
+                m.restart2 = Mock()
+                with self.assertRaisesRegex(Refused, f"^{phase}: activation units still active") as error:
+                    run(m, "request")
+                self.assertIn(scans[-1][0], str(error.exception))
+                m.restart2.assert_not_called()
+                self.assertEqual(m.mode, mode)
+                self.assertTrue(self.state.exists())
+                run(m, "resume")
+                self.assertEqual(m.mode, "rw")
+                self.assertFalse(self.state.exists())
+
+    def test_activation_diagnostic_bounds_long_names_and_retains_query(self):
+        machine = code["Machine"]()
+        names = ["a" * 248 + ".socket", "b" * 249 + ".timer", "fixture.path", "fixture.automount"]
+        phases = ("active", "activating", "reloading", "deactivating")
+        machine.ctl = Mock(return_value="\n".join(f"{name} loaded {state} waiting fixture"
+                                                   for name, state in zip(names, phases)))
+        with self.assertRaisesRegex(Refused, "^after root read-only verification:") as error:
+            machine.quiet_activation("after root read-only verification")
+        diagnostic = f"rango-fastboot-native: {error.exception}"
+        self.assertIn("activation units still active (4)", diagnostic)
+        self.assertIn("a" * 61 + "..., " + "b" * 61 + "... (+2 more)", diagnostic)
+        self.assertLessEqual(len(diagnostic), 240)
+        machine.ctl.assert_called_once_with("list-units", "--plain", "--no-legend",
+                                            "--state=active,activating,deactivating,reloading",
+                                            *ACTIVATION_PATTERNS)
+
+    def test_rfkill_socket_still_or_again_active_refuses_before_restart2(self):
+        cases = (
+            ("after drain", "rw", [[RFKILL_UNITS[0]]]),
+            ("after root read-only verification", "ro", [[], [RFKILL_UNITS[0]]]),
+        )
+        for phase, mode, scans in cases:
+            with self.subTest(phase=phase):
+                m = Fixture()
+                m.rfkill_active = RFKILL_UNITS
+                m.activation_results = scans.copy()
+                m.restart2 = Mock()
+                with self.assertRaises(Refused) as error:
+                    run(m, "request")
+                self.assertEqual(str(error.exception), f"{phase}: activation units still active (1): {RFKILL_UNITS[0]}")
+                self.assertEqual(m.events[1][-2:], RFKILL_UNITS)
+                self.assertEqual(m.mode, mode)
+                m.restart2.assert_not_called()
+                self.assertTrue(self.state.exists())
+                run(m, "resume")
+                self.assertEqual(m.mode, "rw")
                 self.assertFalse(self.state.exists())
 
     def test_rsbm_errors_no_fallback_and_explicit_linux_resume(self):

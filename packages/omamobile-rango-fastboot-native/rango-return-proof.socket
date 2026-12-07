@@ -1,0 +1,13 @@
+[Unit]
+Description=Rango return SSH proof restricted to the existing USB gadget
+DefaultDependencies=no
+BindsTo=rango-return-proof-lease.service
+After=rango-return-proof-lease.service
+
+[Socket]
+ListenStream=172.16.42.1:22
+BindToDevice=usb0
+FreeBind=no
+Accept=yes
+MaxConnections=1
+MaxConnectionsPerSource=1

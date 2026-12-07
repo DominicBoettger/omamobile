@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-fastboot-native
 pkgver=0.1.1
-pkgrel=1
+pkgrel=10.5
 pkgdesc='Attended native Linux to ABL Fastboot for the paired Rango RSBM build'
 arch=(any)
 url='https://github.com/derekross/omamobile'
@@ -10,7 +10,13 @@ depends=(python systemd util-linux)
 
 package() {
   install -Dm755 "$startdir/rango-fastboot-native" "$pkgdir/usr/bin/rango-fastboot-native"
-  for unit in rango-fastboot-console.service rango-fastboot-maintenance.target; do
+  local unit
+  for unit in rango-fastboot-console.service rango-fastboot-maintenance.target \
+              rango-return-proof.socket rango-return-proof-lease.service rango-return-proof@.service; do
     install -Dm644 "$startdir/$unit" "$pkgdir/usr/lib/systemd/system/$unit"
+  done
+  for unit in systemd-rfkill.socket systemd-rfkill.service; do
+    install -Dm644 "$startdir/$unit.d/90-rango-maintenance.conf" \
+      "$pkgdir/usr/lib/systemd/system/$unit.d/90-rango-maintenance.conf"
   done
 }
