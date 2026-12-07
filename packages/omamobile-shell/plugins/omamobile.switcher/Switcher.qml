@@ -496,7 +496,7 @@ Item {
                 maximumLineCount: 1
                 color: Qt.rgba(root.foreground.r, root.foreground.g, root.foreground.b, 0.65)
                 font.family: Style.font.family
-                font.pixelSize: Style.font.caption + 2
+                font.pixelSize: Readable.px(Style.font.caption + 2)
               }
             }
 
