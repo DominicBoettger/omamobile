@@ -146,9 +146,10 @@ with `OMAMOBILE_DEVINFO_EXTRA_MINOR=19`, so it also writes 3.19, the version
 Rango's bootloader keeps. On Rango, the retry count and the active flag were
 seen to follow Google's layout: slot A at 0x30 and slot B at 0x34, each a
 retry count and a flags byte (bit 0 unbootable, bit 1 successful, bit 2
-active). That the bootloader honours bit 1 as "successful", and so stops
-taking retries, has not been seen yet: the first reboot after the first
-mark is the test (slot B must still have 3 retries). The dump still labels
+active). The bootloader honours bit 1 as "successful":
+on 2026-12-08, after the first mark, a plain reboot left slot B at 3
+retries and the slot bytes unchanged. The bootloader did change other
+header bytes at that boot; `omamobile-bootctl` never writes those. The dump still labels
 3.19 "NOT the verified layout", because that text is part of the shared
 source.
 
@@ -191,8 +192,12 @@ value of slot B on seven layout versions, with and without
 
 On the phone, a signed request reached ABL Fastboot with release 0.1.1-10.2.
 Since then the helper pins a newer kernel, words two modem refusals
-differently and accepts the ready marker; its request path is unchanged. `rango-boot-ready` has not run on
-the phone yet.
+differently and accepts the ready marker; its request path is unchanged.
+
+Release 0.1.1-11 ran on the phone on 2026-12-08: `rango-boot-ready` marked
+slot B (byte 0x35 only) and confirmed the marker, and after one plain
+reboot it confirmed the new boot by itself and left slot B alone. A
+Fastboot request with 0.1.1-11 has not run yet.
 
 ## Open
 
