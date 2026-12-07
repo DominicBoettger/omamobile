@@ -121,9 +121,10 @@ In the package directory, run:
     python3 -B test-pin.py
     python3 -B test-rendezvous.py
 
-They mock the hardware, systemd and SSH edges. On the phone, the path was
-used with release 0.1.1-10.4. 0.1.1-10.5 differs from it only in two refusal
-messages and the matching `NATIVE_HASH`.
+They mock the hardware, systemd and SSH edges. On the phone, a signed request
+reached ABL Fastboot with release 0.1.1-10.2. That release has the same code,
+but pins the kernel build before this one, and its two modem refusal
+messages read differently.
 
 ## Open
 
