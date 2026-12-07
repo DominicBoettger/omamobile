@@ -195,12 +195,13 @@ Item {
   // that opens (gestureEnd below): the drawer carries on from under the
   // finger at the finger's speed, the dock stays until it is fully open,
   // and the search field waits for a tap, so no keyboard comes up, as on
-  // Android. Every open does that since 0.2.62 (a tap on the dock too):
+  // Android. Ordinary drawer opens do that too:
   // a field focused before the drawer's surface had the keyboard focus woke
   // up at the first touch on the drawer, so a pull down to close it raised
   // the keyboard over the closing drawer (2026-10-31, the Pixel 7 Pro). The
   // field takes the focus when it is tapped; typing on a real keyboard
-  // still searches (the sheet passes keys on).
+  // still searches (the sheet passes keys on). The Search apps button
+  // requests focus explicitly and shows the keyboard after the slide.
   function open(payloadJson) {
     var payload = ({})
     try { payload = JSON.parse(payloadJson || "{}") } catch (e) { payload = ({}) }
@@ -234,9 +235,10 @@ Item {
     else close()
   }
 
-  function expand() {
-    if (shell && typeof shell.summon === "function") shell.summon(pluginId, "{}")
-    else open("{}")
+  function expand(focusSearch) {
+    var payload = focusSearch === true ? '{"focus":true}' : "{}"
+    if (shell && typeof shell.summon === "function") shell.summon(pluginId, payload)
+    else open(payload)
   }
 
   // `shell call omamobile.launcher <method> <arg>` entry points.
@@ -370,6 +372,10 @@ Item {
     // New icons (an app installed since): after the slide, so the grid
     // doesn't rebuild under it.
     if (open && appLibrary) appLibrary.refreshIcons()
+    if (open && opened && focusInputOnShow) {
+      input.forceActiveFocus()
+      keyboardCall("showKeyboard")
+    }
   }
 
   function focusDrawer() {
@@ -460,7 +466,7 @@ Item {
           anchors.fill: parent
           anchors.margins: Style.spacing.xxl
           placeholder: (root.hasAgent ? "Search apps or ask " + root.agentName + "…" : "Search apps…")
-          onTapped: root.expand()
+          onTapped: root.expand(true)
           // Hold: the voice bar, as a hold on the pill over an app.
           onHeld: root.voiceHold()
         }
