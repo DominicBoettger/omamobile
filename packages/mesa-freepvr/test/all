@@ -1,0 +1,33 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Offline PKGBUILD syntax and metadata checks for packages/mesa-freepvr.
+set -euo pipefail
+
+pkgdir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+pkgbuild="$pkgdir/PKGBUILD"
+
+[[ -f $pkgbuild ]] || { echo "not ok - missing PKGBUILD"; exit 1; }
+bash -n "$pkgbuild"
+
+(
+  # shellcheck source=/dev/null
+  source "$pkgbuild"
+
+  [[ ${pkgbase:-} == mesa-freepvr ]] || { echo "not ok - unexpected pkgbase: ${pkgbase:-}"; exit 1; }
+  [[ "${arch[*]:-}" == "aarch64" ]] || { echo "not ok - unexpected arch: ${arch[*]:-}"; exit 1; }
+  [[ ${_commit:-} =~ ^[0-9a-f]{40}$ ]] || { echo "not ok - _commit must be a 40-char SHA: ${_commit:-}"; exit 1; }
+
+  expected_src="mesa-freepvr::git+https://github.com/freesilicon/mesa.git#commit=$_commit"
+  [[ ${source[0]:-} == "$expected_src" ]] || { echo "not ok - source[0] does not pin freesilicon/mesa commit"; exit 1; }
+
+  for subpkg in mesa-freepvr vulkan-freepvr vulkan-mesa-implicit-layers-freepvr; do
+    [[ " ${pkgname[*]} " == *" $subpkg "* ]] || { echo "not ok - missing subpackage $subpkg"; exit 1; }
+  done
+)
+
+grep -q -- '-D vulkan-drivers=imagination' "$pkgbuild" || { echo "not ok - missing -D vulkan-drivers=imagination"; exit 1; }
+grep -q -- '-D gallium-drivers=llvmpipe,softpipe,zink' "$pkgbuild" || { echo "not ok - missing gallium-drivers"; exit 1; }
+grep -q -- 'libvulkan_powervr_mesa\.so' "$pkgbuild" || { echo "not ok - missing libvulkan_powervr_mesa.so pick"; exit 1; }
+grep -q -- 'powervr_mesa_icd\.json' "$pkgbuild" || { echo "not ok - missing powervr_mesa_icd.json pick"; exit 1; }
+
+echo "ok - mesa-freepvr PKGBUILD metadata and syntax"
