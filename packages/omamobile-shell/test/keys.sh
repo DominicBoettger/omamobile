@@ -393,3 +393,42 @@ echo false >"$t/locked"; echo false >"$t/dpms"; echo false >"$t/pam"
 reset; keys dark-unlocked
 [[ ! -s $log ]] || fail "dark-unlocked with no PIN configured is a no-op"
 echo "ok - foldable panel_dark and no-PIN power/dark-unlocked flow"
+
+# Power + Volume Down screenshot chord (#1238): only runs when the panel is on
+# and not mid-power-off; a capture while the panel is off (bl_power != 0,
+# dpmsStatus == false, or within the going-off window) aborts scanout allocation.
+cat >"$t/bin/omarchy-hw-display" <<STUB
+#!/bin/bash
+echo panel
+STUB
+cat >"$t/bin/omarchy-capture-screenshot" <<STUB
+#!/bin/bash
+echo "screenshot \$*" >>"$log"
+STUB
+chmod +x "$t"/bin/*
+echo false >"$t/locked"
+mkdir -p "$t/sys/class/backlight/panel"
+echo 0 >"$t/sys/class/backlight/panel/bl_power"
+echo true >"$t/dpms"
+shot_chord() { reset; keys power-down; keys volume-down; sleep 0.7; }
+
+reset; keys power-down; keys volume-down
+logged "screenshot fullscreen" || fail "screenshot chord fires when panel is lit"
+
+echo false >"$t/dpms"
+shot_chord
+grep -q "screenshot" "$log" && fail "screenshot chord skips when dpmsStatus is false"
+
+echo true >"$t/dpms"
+echo 4 >"$t/sys/class/backlight/panel/bl_power"
+shot_chord
+grep -q "screenshot" "$log" && fail "screenshot chord skips when bl_power is off"
+
+echo 0 >"$t/sys/class/backlight/panel/bl_power"
+reset
+mkdir -p "$t/run/omamobile-keys"
+echo "$(($(date +%s%N) / 1000000))" >"$t/run/omamobile-keys/going-off"
+keys power-down; keys volume-down; sleep 0.7
+grep -q "screenshot" "$log" && fail "screenshot chord skips while panel is going off"
+
+echo "ok - screenshot chord: captures when lit, skips when dpms off, bl_power off, or going-off"

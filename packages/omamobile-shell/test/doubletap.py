@@ -144,13 +144,18 @@ with tempfile.TemporaryDirectory() as root:
 # a DSI connector, not on a machine without one (screen_dark() reads it as
 # dark there, for the proximity claim alone).
 with tempfile.TemporaryDirectory() as sysfs:
-    check("no DSI connector: the dark lock is off", not dt.has_dsi(sysfs))
+    check("no DSI connector: the dark lock is off", not dt.dsi_dpms_paths(sysfs))
     os.makedirs(sysfs + "/class/drm/card0-DSI-1")
     open(sysfs + "/class/drm/card0-DSI-1/dpms", "w").write("On\n")
-    check("a DSI connector: the dark lock is on", dt.has_dsi(sysfs))
+    check("a DSI connector: the dark lock is on", dt.dsi_dpms_paths(sysfs))
     check("its DPMS On reads lit", not dt.screen_dark(sysfs))
     open(sysfs + "/class/drm/card0-DSI-1/dpms", "w").write("Off\n")
     check("its DPMS Off reads dark", dt.screen_dark(sysfs))
+    paths = dt.dsi_dpms_paths(sysfs)
+    check("cached paths: DPMS Off reads dark", dt.screen_dark(paths=paths) is True)
+    open(sysfs + "/class/drm/card0-DSI-1/dpms", "w").write("On\n")
+    check("cached paths: DPMS On reads lit", dt.screen_dark(paths=paths) is False)
+    check("cached paths: empty list reads dark", dt.screen_dark(paths=[]) is True)
     os.makedirs(sysfs + "/class/drm/card0-DSI-2")
     open(sysfs + "/class/drm/card0-DSI-2/dpms", "w").write("On\n")
     check("foldable with DSI-1 Off and DSI-2 On reads lit", dt.screen_dark(sysfs) is False)
@@ -159,5 +164,12 @@ with tempfile.TemporaryDirectory() as sysfs:
     check("foldable with DSI-1 On and DSI-2 Off reads lit", dt.screen_dark(sysfs) is False)
     open(sysfs + "/class/drm/card0-DSI-1/dpms", "w").write("Off\n")
     check("foldable with both DSI-1 and DSI-2 Off reads dark", dt.screen_dark(sysfs) is True)
+
+check("poll_timeout: dark without proximity claim uses idle poll",
+      dt.poll_timeout(True, False) == dt.DARK_IDLE_POLL)
+check("poll_timeout: dark with proximity claim uses fast poll",
+      dt.poll_timeout(True, True) == dt.DARK_POLL)
+check("poll_timeout: lit screen uses fast poll",
+      dt.poll_timeout(False, False) == dt.DARK_POLL and dt.poll_timeout(False, True) == dt.DARK_POLL)
 
 sys.exit(1 if failures else 0)
