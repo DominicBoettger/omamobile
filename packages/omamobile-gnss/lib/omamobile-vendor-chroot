@@ -4,6 +4,8 @@
 # Pro in a minimal chroot, one profile at a time.
 #
 #   omamobile-vendor-chroot PROFILE check         preconditions only
+#   omamobile-vendor-chroot PROFILE preflight     temporary setup checks,
+#                                                 no profile daemons started
 #   omamobile-vendor-chroot PROFILE start         set up and supervise the
 #                                                 profile's daemons in the
 #                                                 foreground (systemd runs it)
@@ -61,7 +63,7 @@ stop() {
 
 PROFILE=${1:-}
 [[ $PROFILE =~ ^[a-z0-9-]+$ ]] || {
-  echo "usage: omamobile-vendor-chroot PROFILE check | start | stop | ns CMD... | run CMD..." >&2
+  echo "usage: omamobile-vendor-chroot PROFILE check | preflight | start | stop | ns CMD... | run CMD..." >&2
   exit 2
 }
 shift
@@ -71,9 +73,10 @@ PROFILE_CONF=${OMAMOBILE_VENDOR_PROFILES:-$LIB/profiles}/$PROFILE.conf
 # Defaults a profile may override.
 IMAGE=$LIB/$PROFILE/root
 STATE=/var/lib/omamobile-vendor/$PROFILE
-PROPS_EXTRA=$LIB/$PROFILE/props.conf
+PROPS_EXTRA=${OMAMOBILE_VENDOR_PROFILE_PROPS:-$LIB/$PROFILE/props.conf}
 BINDER=no
 NO_SERVICES=""
+PREFLIGHT_SAFE=no
 BINS=()		# the Android binaries the profile runs (paths in the chroot)
 PRELOADS=()	# extra libraries from $STUBS preloaded after the shim
 HOSTS=()	# host names the daemons look up: resolved on the host at start
@@ -217,7 +220,7 @@ setup_hosts() {
 
 # Build the chroot in the current (private) mount namespace.
 setup() {
-  local s
+  local s data=$STATE/data
   mkdir -p "$ROOT"
   mount -t tmpfs -o mode=0755,nosuid "omamobile-$PROFILE" "$ROOT"
   for d in system vendor apex; do bind "$IMAGE/$d" "$ROOT/$d" ro; done
@@ -237,9 +240,15 @@ setup() {
   for s in "${PRELOADS[@]}"; do
     bind "$STUBS/$s" "$ROOT/omamobile/lib64/$s" ro
   done
-  mkdir -p "$STATE/data"
-  chmod 0700 "$STATE"
-  bind "$STATE/data" "$ROOT/data"
+  if [[ ${OMAMOBILE_VENDOR_PREFLIGHT:-0} == 1 ]]; then
+    # Keep writable chroot data on /run tmpfs during disposable preflight.
+    data=$RUN/preflight-data
+  else
+    mkdir -p "$STATE/data"
+    chmod 0700 "$STATE"
+  fi
+  mkdir -p "$data"
+  bind "$data" "$ROOT/data"
   setup_hosts
   setup_dev
   profile_setup
@@ -303,6 +312,22 @@ start() {
   stop 1
 }
 
+# Exercise profile_setup in a disposable private mount/PID namespace. Exiting
+# the namespace cleans up mounts and loop devices; profile_start and
+# profile_stop are deliberately never called.
+preflight() {
+  [[ $PREFLIGHT_SAFE == yes ]] || die "profile has no no-write preflight implementation"
+  check
+  if [[ -z ${OMAMOBILE_VENDOR_IN_NS:-} ]]; then
+    exec unshare --mount --propagation private --pid --fork --kill-child \
+      env OMAMOBILE_VENDOR_IN_NS=1 OMAMOBILE_VENDOR_PREFLIGHT=1 \
+      "$0" "$PROFILE" preflight
+  fi
+  check
+  setup
+  say "preflight passed; no profile processes were started"
+}
+
 ns_pid() {
   [[ -f $NSPID ]] || die "not running"
   cat "$NSPID"
@@ -321,6 +346,7 @@ run() {
 
 case ${1:-} in
   check) check ;;
+  preflight) preflight ;;
   start) start ;;
   stop) [[ $EUID -eq 0 ]] || die "run as root"; profile_stop ;;
   ns) shift; ns "$@" ;;
