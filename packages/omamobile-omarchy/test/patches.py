@@ -343,6 +343,10 @@ def real_package(t):
         root45, _ = make_root("real45-about", os.path.join(ex, ".MTREE"))
         rc, out = run(root45, "apply", series=selected_series)
         ok(rc == 0, "real4.5: the series applies to a second root (%s)" % out.strip().splitlines()[-1])
+        clamshell = "usr/bin/omarchy-hyprland-monitor-clamshell"
+        subprocess.run(["bash", os.path.join(PKG, "test/monitor-handoff.sh"),
+                        os.path.join(root45, clamshell), os.path.join(ex, clamshell)],
+                       check=True)
         show_logo(t, root45, centred=True)
         about_layout(t, root45, tools=os.path.join(root45, "usr/bin"))
         # The glance under qmltestrunner, on the family phones run
