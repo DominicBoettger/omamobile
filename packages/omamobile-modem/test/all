@@ -65,7 +65,9 @@ grep -q '^    modem_gnss_sitril$' profiles/modem.conf || fail "profile_setup bin
 pass "gnssd gets the SIT RIL GPS stub instead of the binder library"
 
 setup=$(sed -n '/^profile_setup() {$/,/^}$/p' profiles/modem.conf)
-grep -q '"$STATE/data/vendor/radio/image"' <<<"$setup" ||
+# The chroot data lives in $STATE/data, or on /run during a preflight.
+grep -q 'local .*data=$STATE/data' <<<"$setup" &&
+  grep -q '"$data/vendor/radio/image"' <<<"$setup" ||
   fail "profile_setup creates cbd's RF configuration unpack directory"
 pass "cbd can unpack a compressed RF configuration (the 10a's S5400)"
 
@@ -246,6 +248,24 @@ out=$(OMAMOBILE_MODEM_BOOT_MARK=$once/profile-started bash -c '
 [[ $out == *"die: "* && $out != *"would write the persistent marker"* ]] || fail "a refused check stops before the persistent marker: $out"
 pass "a refused start leaves the persistent marker as it was"
 
+# Slot selection is fail-closed across both kernel command line and bootconfig.
+# Made-up files only; a disagreement must never select a modem partition.
+slot_fn=$(sed -n '/^modem_slot_from_files() {$/,/^}$/p' profiles/modem.conf)
+[[ -n $slot_fn ]] || fail "modem_slot_from_files found in profile"
+slot_test() { bash -c 'eval "$1"; modem_slot_from_files "$2" "$3"' _ "$slot_fn" "$1" "$2"; }
+printf 'console=ttyS0 androidboot.slot_suffix=_b\n' > "$t/cmdline-b"
+printf 'androidboot.slot_suffix = "_b"\n' > "$t/bootconfig-b"
+[[ $(slot_test "$t/cmdline-b" "$t/bootconfig-b") == _b ]] || fail "matching cmdline and bootconfig select slot B"
+: > "$t/cmdline-no-slot"
+[[ $(slot_test "$t/cmdline-no-slot" "$t/bootconfig-b") == _b ]] || fail "bootconfig alone selects slot B when cmdline has no slot"
+printf 'console=ttyS0 androidboot.slot_suffix=_a\n' > "$t/cmdline-a"
+slot_test "$t/cmdline-a" "$t/bootconfig-b" && fail "conflicting slot sources are refused"
+: > "$t/cmdline-empty"; : > "$t/bootconfig-empty"
+slot_test "$t/cmdline-empty" "$t/bootconfig-empty" && fail "missing slot is refused"
+printf 'androidboot.slot_suffix=_b androidboot.slot_suffix=_a\n' > "$t/cmdline-conflict"
+slot_test "$t/cmdline-conflict" "$t/bootconfig-empty" && fail "duplicate conflicting cmdline slots are refused"
+pass "active slot requires consistent cmdline and bootconfig"
+
 # The start script's order (M4.6, CONTRIBUTING 3.4): the provisioning
 # check, both marker refusals and the sleep-inhibitor check before anything
 # else, the bring-up latch written and synced before the first modprobe, the profile's check after the drivers
@@ -267,7 +287,14 @@ done
   fail "start script order: refuse($l_prov_refuse,$l_mark_refuse,$l_up_refuse) inhibit($l_inhibit) reason-rm($l_reason_rm) latch($l_latch) modprobe($l_modprobe) check($l_check) rm($l_rm) ready($l_ready) exec($l_exec)"
 [[ $(grep -c '^[[:space:]]*modprobe ' $s) -eq 3 && $(grep -c 'modprobe' <(sed -n "1,${l_latch}p" $s) ) -eq 0 ]] ||
   fail "no modprobe before the latch"
-grep -q 'OMAMOBILE_MODEM_MARK=\$MARK OMAMOBILE_MODEM_UP_MARK=\${INVOCATION_ID:+\$UP} exec' $s || fail "both markers go to the profile's watcher (the modem-up one only under the unit)"
+python3 - "$s" <<'PY' || fail "both markers go to the profile's watcher (the modem-up one only under the unit)"
+import sys
+text = open(sys.argv[1]).read()
+needle = ('OMAMOBILE_MODEM_MARK=$MARK \\\n'
+          'OMAMOBILE_MODEM_UP_MARK=${INVOCATION_ID:+$UP} \\\n'
+          '  exec "$LIB/omamobile-vendor-chroot" modem start')
+assert needle in text
+PY
 grep -q "OMAMOBILE_MODEM_UP_MARK" $cp || fail "the watcher writes the modem-up marker"
 pass "start script: markers before the drivers, the check after them, READY before the profile"
 
@@ -334,9 +361,12 @@ grep -q 'SLEEP_POLICY=\${OMAMOBILE_MODEM_SLEEP_POLICY:-\$LIB/omamobile-modem-sle
 pol=lib/omamobile-modem-sleep-policy
 ! grep -q '^set -e' $pol || fail "the policy has no set -e: an error must fall through to keeping the inhibitor"
 mkdir -p "$m/m6"
+printf 'google,gs201\0' > "$m/m6/compatible"
 policy() { # policy MODE: the answer's exit code; its line in $m/m6/why
   OMAMOBILE_MODEM_SUSPEND_VERIFIED=$m/m6/verified OMAMOBILE_MODEM_SUSPEND_RUNBOOK=$m/m6/runbook \
   OMAMOBILE_MODEM_SUSPEND_ENABLE=$m/m6/enable OMAMOBILE_MODEM_SUSPEND_DISABLE=$m/m6/disable \
+  OMAMOBILE_MODEM_SYSFS=$m/m6/sys \
+  OMAMOBILE_MODEM_DT_COMPATIBLE=$m/m6/compatible \
   OMAMOBILE_MODEM_LINK_MODULE=$m/m6/link.ko bash $pol "$1" 2> "$m/m6/why"
 }
 new_kernel() { printf '\x7fELF\0\0016sleep refused before the freeze: link %%s, PHY %%s\n' > "$m/m6/link.ko"; }
@@ -357,6 +387,32 @@ rm "$m/m6/enable"; touch "$m/m6/runbook"; expect no "the runbook marker alone"
 touch "$m/m6/enable"; expect yes "the attended runbook's pair (#556's enable file beside the runbook marker)"
 reset_m6; new_kernel; touch "$m/m6/verified"; expect yes "the device's suspend-verified on a kernel with #232 (the 7 Pro's default)"
 grep -c "may sleep with the modem up" "$m/m6/why" >/dev/null || fail "the yes says so: $(cat "$m/m6/why")"
+printf 'google,lga\0google,lga-rango\0' > "$m/m6/compatible"
+expect no "Rango cannot use the GS201 module marker as a sleep guard"
+rm "$m/m6/verified"
+touch "$m/m6/enable" "$m/m6/runbook"
+expect no "Rango keeps the inhibitor even with the owner's opt-in"
+grep -q "Rango's Laguna" "$m/m6/why" || fail "the sleep policy identifies the actual Laguna backend"
+m6_dt=$m/m6/sys/firmware/devicetree/base/soc
+m6_driver=$m/m6/sys/bus/platform/drivers/google-lga-pcie
+m6_rc=$m/m6/sys/devices/c500000.pcie
+mkdir -p "$m6_dt/pcie@c500000" "$m6_dt/pcie@3c500000" "$m6_driver" "$m6_rc"
+ln -s "$m6_rc" "$m6_driver/c500000.pcie"
+ln -s "$m6_dt/pcie@3c500000" "$m6_rc/of_node"
+printf '1\n' > "$m6_rc/modem_sleep_guard"
+expect no "an active guard on the wrong Rango controller does not count"
+ln -sfn "$m6_dt/pcie@c500000" "$m6_rc/of_node"
+expect yes "Rango uses the active Laguna guard with an attended opt-in"
+printf '0\n' > "$m6_rc/modem_sleep_guard"
+expect no "Rango refuses a guard without an active value"
+printf '1\n' > "$m6_rc/modem_sleep_guard"
+touch "$m/m6/disable"
+expect no "the owner opt-out also wins over an active Laguna guard"
+rm "$m/m6/disable"
+mv "$m/m6/compatible" "$m/m6/rango-compatible"
+expect no "the sleep policy refuses when it cannot read the device-tree identity"
+printf 'google,gs201\0' > "$m/m6/compatible"
+reset_m6; new_kernel; touch "$m/m6/verified"
 sym_kernel; expect yes "a kernel module with the notifier's symbol only"
 old_kernel; expect no "the device's suspend-verified on a kernel without #232's early refusal"
 grep -c "lacks the modem link's early sleep refusal" "$m/m6/why" >/dev/null || fail "the old kernel is named as the reason: $(cat "$m/m6/why")"
@@ -371,6 +427,7 @@ reset_m6; touch "$m/m6/verified"
 if command -v zstd >/dev/null; then
   printf '\x7fELF\0\0016sleep refused before the freeze\n' | zstd -q -o "$m/m6/link.ko.zst"
   OMAMOBILE_MODEM_SUSPEND_VERIFIED=$m/m6/verified OMAMOBILE_MODEM_SUSPEND_DISABLE=$m/m6/disable \
+    OMAMOBILE_MODEM_DT_COMPATIBLE=$m/m6/compatible \
     OMAMOBILE_MODEM_LINK_MODULE=$m/m6/link.ko.zst bash $pol check 2>/dev/null || fail "a zstd-compressed module with #232 is read"
   rm -f "$m/m6/link.ko.zst"
 fi
@@ -379,6 +436,7 @@ fi
 # phone finds the real one) means no.
 mkdir -p "$m/m6/bin"; printf '#!/bin/sh\nexit 1\n' > "$m/m6/bin/modinfo"; chmod +x "$m/m6/bin/modinfo"
 PATH=$m/m6/bin:$PATH OMAMOBILE_MODEM_SUSPEND_VERIFIED=$m/m6/verified OMAMOBILE_MODEM_SUSPEND_DISABLE=$m/m6/disable \
+  OMAMOBILE_MODEM_DT_COMPATIBLE=$m/m6/compatible \
   OMAMOBILE_MODEM_LINK_MODULE= bash $pol inhibit 2>/dev/null || fail "no link module found by modinfo: the inhibitor holds"
 rc=0; bash $pol bogus 2>/dev/null || rc=$?; [[ $rc == 2 ]] || fail "an unknown mode is a usage error"
 reset_m6
@@ -552,6 +610,84 @@ printf 'ro.boot.cdt_hwid=TESTID\npersist.vendor.modem.cdt_hwid=TESTID\n' > "$t/p
 printf 'ro.boot.cdt_hwid=TESTID\n' > "$t/p4"; cdt "$t/p4" || fail "the persist copy is optional"
 cdt "$t/missing" && fail "a missing props file is refused"
 pass "board id required"
+
+# Stock cbd disassembly confirms the ten-field CDT layout. Synthetic inputs
+# verify the required fields and exact hardware_config.json selectors.
+cdt_config_fn=$(sed -n '/^modem_cdt_config_check() {$/,/^}$/p' profiles/modem.conf)
+[[ -n $cdt_config_fn ]] || fail "modem_cdt_config_check found in profile"
+cat > "$t/hardware_config.json" <<'EOF'
+{"configurations":[{"platform":18,"product":9,"config_table":[{"stage":6,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0},{"stage":5,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0}]},{"platform":18,"product":3,"config_table":[]}]}
+EOF
+cdt_config() { bash -c 'eval "$1"; modem_cdt_config_check "$2" "$3"' _ "$cdt_config_fn" "$1" "$2"; }
+cdt_config 0x00120906000100000000000000000000 "$t/hardware_config.json" || fail "all synthetic CDT selectors match one RF configuration"
+cdt_config 0x00130906000100000000000000000000 "$t/hardware_config.json" && fail "an absent CDT platform/product pair is refused"
+cdt_config 0x00120905000100000000000000000000 "$t/hardware_config.json" || fail "a different CDT stage selects its own RF configuration"
+cdt_config 0x00120906000100000100000000000000 "$t/hardware_config.json" && fail "a CDT RF selector without an exact RF row is refused"
+cat > "$t/hardware_config-duplicate.json" <<'EOF'
+{"configurations":[{"platform":18,"product":9,"config_table":[{"stage":6,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0}]},{"platform":18,"product":9,"config_table":[{"stage":6,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0}]}]}
+EOF
+cdt_config 0x00120906000100000000000000000000 "$t/hardware_config-duplicate.json" && fail "an ambiguous CDT platform/product pair is refused"
+cdt_config 0xinvalid "$t/hardware_config.json" && fail "an invalid CDT format is refused"
+cdt_config 0x00000906000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT platform is refused"
+cdt_config 0x00120006000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT product is refused"
+cdt_config 0x00120900000100000000000000000000 "$t/hardware_config.json" && fail "zero CDT stage is refused"
+pass "full CDT selectors must uniquely match modem hardware config"
+
+# Rango stores RF_CFG assets compressed. Only the exact row selected by the
+# CDT may be decompressed, and the synthesized uncompressed path must match
+# cbd's config_file basename. This host fixture also exercises truncation,
+# ambiguous input and fail-closed behavior without any device paths.
+rf_tool=lib/omamobile-modem-stage-rf
+python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$rf_tool" || fail "RF stage helper parses"
+mkdir -p "$t/rf/image" "$t/rf/out"
+cat > "$t/rf/hardware_config.json" <<'EOF'
+{"configurations":[{"platform":7,"product":6,"config_table":[{"stage":6,"major":1,"minor":0,"rf_sub":0,"rf_sku":0,"modem_hw":0,"config_file":"/mnt/vendor/modem_img/images/default/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5"}]}]}
+EOF
+printf 'selected-radio-config\000fixture\n' > "$t/rf/raw"
+gzip -n -c "$t/rf/raw" > "$t/rf/image/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5.gz"
+printf 'unrelated' | gzip -n > "$t/rf/image/RF_CFG_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.gz"
+rf_cdt=0x00070606000100000000000000000000
+rf_output=$(python3 "$rf_tool" --cdt "$rf_cdt" --config "$t/rf/hardware_config.json" \
+  --image-dir "$t/rf/image" --destination "$t/rf/out" \
+  --target-prefix /data/vendor/radio/image) || fail "selected RF gzip verifies"
+[[ $rf_output == *"target=/data/vendor/radio/image/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5" ]] || fail "target path is synthesized from selected config_file"
+[[ ! -e "$t/rf/out/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5" ]] || fail "helper leaves cbd output target untouched"
+[[ ! -e "$t/rf/out/RF_CFG_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" ]] || fail "unselected RF gzip is not staged"
+pass "CDT-selected RF gzip synthesizes the exact RAM target path only"
+touch "$t/rf/out/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5"
+python3 "$rf_tool" --cdt "$rf_cdt" --config "$t/rf/hardware_config.json" \
+  --image-dir "$t/rf/image" --destination "$t/rf/out" \
+  --target-prefix /not/a/real/host/path >/dev/null 2>&1 && fail "existing RAM target is refused even when display prefix differs"
+rm -f "$t/rf/out/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5"
+pass "target collision check uses RAM destination, not logical display prefix"
+mkdir -p "$t/rf/bad-out"
+if python3 "$rf_tool" --cdt "$rf_cdt" --config "$t/rf/hardware_config.json" \
+  --image-dir "$t/rf/image" --destination "$t/rf/bad-out" \
+  --expect-gzip-sha256 "$(sha256sum "$t/rf/image/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5.gz" | cut -d' ' -f1)" \
+  --expect-raw-sha256 "$(sha256sum "$t/rf/raw" | cut -d' ' -f1)" >/dev/null; then :; else fail "valid expected digests pass"; fi
+[[ ! -e "$t/rf/bad-out/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5" ]] || fail "verification never creates cbd output"
+printf 'corrupt' > "$t/rf/image/RF_CFG_27f0dbb9dd9a424cdbc70f6a7a0269d99e9da5d5.gz"
+mkdir -p "$t/rf/corrupt-out"
+python3 "$rf_tool" --cdt "$rf_cdt" --config "$t/rf/hardware_config.json" \
+  --image-dir "$t/rf/image" --destination "$t/rf/corrupt-out" >/dev/null 2>&1 && fail "corrupt selected gzip is refused"
+[[ -z $(find "$t/rf/corrupt-out" -type f -print -quit) ]] || fail "failed verification leaves no output"
+pass "RF gzip checksum/decompression failures fail closed"
+
+profile_start_fn=$(sed -n '/^profile_start() {$/,/^}$/p' profiles/modem.conf)
+[[ $profile_start_fn == *'"by-name/$MODEM_PARTITION"'* && $profile_start_fn != *'by-name/modem_a'* ]] ||
+  fail "cbd is pointed at the slot selected by cmdline/bootconfig"
+profile_setup_fn=$(sed -n '/^profile_setup() {$/,/^}$/p' profiles/modem.conf)
+rf_setup_fn=$(sed -n '/^modem_stage_rf() {$/,/^}$/p' profiles/modem.conf)
+[[ $profile_setup_fn == *'data=$STATE/data'* &&
+   $profile_setup_fn == *'data=$RUN/preflight-data'* &&
+   $profile_setup_fn == *'leaving the persistent NV overlay untouched'* &&
+   $profile_setup_fn != *'mkdir -p "$STATE/data'* &&
+   $profile_setup_fn == *'MODEM_NV_OVERLAY" apply'* &&
+   $rf_setup_fn == *'mount -t tmpfs'* &&
+   $rf_setup_fn == *'bind "$staged" "$target"'* &&
+   $rf_setup_fn == *'--target-prefix /data/vendor/radio/image'* ]] ||
+  fail "preflight verifies base NV without applying the persistent overlay"
+pass "modem preflight selects the active slot and leaves overlay state untouched"
 
 # The on/off switch (the shell's Mobile network page): a fake systemctl
 # records what it's asked. "off" only masks; "on" unmasks and starts the

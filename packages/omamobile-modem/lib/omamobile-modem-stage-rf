@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Verify cbd's CDT-selected RF gzip and prepare its RAM-only output directory."""
+import argparse
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+
+DEFAULT_PREFIX = "/mnt/vendor/modem_img/images/default/"
+NAME = re.compile(r"RF_CFG_[0-9a-f]{40}\Z")
+CDT = re.compile(
+    r"0[xX]([0-9a-fA-F]{4})([0-9a-fA-F]{2})([0-9a-fA-F]{2})"
+    r"([0-9a-fA-F]{4})([0-9a-fA-F]{2})([0-9a-fA-F]{2})"
+    r"([0-9a-fA-F]{2})([0-9a-fA-F]{2})([0-9a-fA-F]{4})([0-9a-fA-F]{8})\Z"
+)
+
+
+def fail(message):
+    raise SystemExit(f"RF staging refused: {message}")
+
+
+def selected_config(cdt_value, config_path):
+    m = CDT.fullmatch(cdt_value)
+    if not m:
+        fail("invalid CDT hardware ID")
+    fields = [int(x, 16) for x in m.groups()]
+    platform, product, stage, major, minor, variant, rf_sku, modem_hw, rf_sub, _rf_cfg = fields
+    if not platform or not product or not stage:
+        fail("CDT platform/product/stage must be nonzero")
+    try:
+        doc = json.loads(Path(config_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        fail(f"cannot read hardware_config.json ({exc})")
+    configs = [c for c in doc.get("configurations", [])
+               if c.get("platform") == platform and c.get("product") == product]
+    if len(configs) != 1:
+        fail("CDT does not select exactly one platform/product")
+    rows = [r for r in configs[0].get("config_table", [])
+            if (r.get("stage"), r.get("major"), r.get("minor"), r.get("rf_sub"),
+                r.get("rf_sku"), r.get("modem_hw")) ==
+               (stage, major, minor, rf_sub, rf_sku, modem_hw)]
+    if len(rows) != 1:
+        fail("CDT does not select exactly one RF row")
+    path = rows[0].get("config_file")
+    if not isinstance(path, str) or not path.startswith(DEFAULT_PREFIX):
+        fail("selected config_file is outside the modem default image directory")
+    name = path[len(DEFAULT_PREFIX):]
+    if not NAME.fullmatch(name):
+        fail("selected config_file is not a canonical RF_CFG_<40 lowercase hex> name")
+    return name
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def stage(cdt, config, image_dir, destination, expected_gzip=None, expected_raw=None,
+          target_prefix=None):
+    image = Path(image_dir)
+    dest = Path(destination)
+    name = selected_config(cdt, config)
+    compressed = image / (name + ".gz")
+    plain = image / name
+    if plain.exists():
+        fail("selected uncompressed file already exists; refusing ambiguous source")
+    if not compressed.is_file() or compressed.is_symlink():
+        fail(f"selected compressed source missing or not a regular file: {compressed.name}")
+    compressed_sha = digest(compressed)
+    if expected_gzip and compressed_sha != expected_gzip:
+        fail("compressed fixture SHA256 mismatch")
+    if dest.exists() and (not dest.is_dir() or dest.is_symlink()):
+        fail("destination is not a real directory")
+    dest.mkdir(parents=True, exist_ok=True)
+    target = dest / name
+    display_target = Path(target_prefix) / name if target_prefix else target
+    raw_hash = hashlib.sha256()
+    total = 0
+    try:
+        # Stock cbd itself writes /data/vendor/radio/image/<basename> from
+        # this gzip. Read it all here to validate CRC/EOF and known fixture
+        # digests, but don't synthesize or race cbd's own output file.
+        with gzip.open(compressed, "rb") as src:
+            while True:
+                block = src.read(1024 * 1024)
+                if not block:
+                    break
+                total += len(block)
+                if total > 64 * 1024 * 1024:
+                    fail("decompressed RF configuration exceeds 64 MiB limit")
+                raw_hash.update(block)
+        actual_raw = raw_hash.hexdigest()
+        if total == 0:
+            fail("decompressed RF configuration is empty")
+        if expected_raw and actual_raw != expected_raw:
+            fail("decompressed fixture SHA256 mismatch")
+        if target.exists() or target.is_symlink():
+            fail("cbd's output target already exists before the start attempt")
+    except (OSError, EOFError) as exc:
+        fail(f"gzip read or RAM staging failed ({exc})")
+    print(f"verified={name}.gz decompressed_bytes={total} compressed_sha256={compressed_sha} raw_sha256={actual_raw} target={display_target}")
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--cdt", required=True)
+    p.add_argument("--config", required=True)
+    p.add_argument("--image-dir", required=True)
+    p.add_argument("--destination", required=True)
+    p.add_argument("--expect-gzip-sha256")
+    p.add_argument("--expect-raw-sha256")
+    p.add_argument("--target-prefix", help="logical output directory written by cbd")
+    a = p.parse_args()
+    stage(a.cdt, a.config, a.image_dir, a.destination,
+          a.expect_gzip_sha256, a.expect_raw_sha256, a.target_prefix)
+
+
+if __name__ == "__main__":
+    main()

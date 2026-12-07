@@ -45,7 +45,7 @@ os.makedirs(f'{root}/modem_userdata/state', exist_ok=True)
 open(f'{root}/modem_userdata/state/made-up.dat', 'wb').write(b'x' * 100)
 PY
 sums() { # $1 file, $2 a word that changes every digest
-  for i in efs efs_backup modem_a modem_userdata persist; do
+  for i in efs efs_backup modem_a modem_b modem_userdata persist; do
     printf '%s  %s.img\n' "$(printf '%s-%s' "$2" "$i" | sha256sum | cut -d' ' -f1)" "$i"
   done > "$1"
 }
