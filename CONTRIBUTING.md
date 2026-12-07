@@ -88,7 +88,7 @@ UFS holds the per-device calibration. The initramfs ([`initramfs/init`](initramf
 - The only exceptions are an allowlist of GPT partition names: the device's `BOOT_IMAGES` on slot B, and `userdata`.
 - It deletes the whole-disk node of the main LUN (`/dev/sda`), so nothing can write across partitions. The boot LUNs stay read-only at the disk level.
 - In Arch, [`10-omamobile-storage.rules`](packages/omamobile-device-cheetah/vendor/udev/rules.d/10-omamobile-storage.rules) keeps the whole-disk node unusable and hides the Android partitions from desktop tools.
-- The one write outside the allowlist is the boot-success marker (`omamobile-boot-success`). It opens exactly `devinfo` for a single verified write of the slot flag bytes, then sets it read-only again.
+- The one write outside the allowlist is the boot-success marker: `omamobile-boot-success` on the Pixel device packages, and `rango-boot-ready` on the Rango development setup (`device/rango/FASTBOOT.md`). It opens exactly `devinfo` for a single verified write of the slot flag bytes, then sets it read-only again.
 
 **A new device gets this guard before its UFS driver is ever enabled.** Check the device's LUN layout and partition names first, because the allowlist works by name.
 

@@ -1,22 +1,38 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-fastboot-native
 pkgver=0.1.1
-pkgrel=10.5
-pkgdesc='Attended native Linux to ABL Fastboot for the paired Rango RSBM build'
-arch=(any)
+pkgrel=11
+pkgdesc='Rango boot confirmation and attended native Linux to ABL Fastboot for the paired RSBM build'
+arch=(aarch64)
 url='https://github.com/derekross/omamobile'
-license=(MIT)
-depends=(python systemd util-linux)
+license=(MIT Apache-2.0)
+depends=(python systemd util-linux iproute2)
+makedepends=(gcc)
+
+build() {
+  # The copy of Google's boot-control port that the Pixel device packages
+  # ship, built to also write the devinfo layout Rango's bootloader keeps
+  # (3.19). Static, so it does not depend on the phone's C library.
+  ${CC:-cc} ${CFLAGS:--O2} -Wall -Wextra -Werror -DOMAMOBILE_DEVINFO_EXTRA_MINOR=19 -static \
+    -o "$srcdir/omamobile-bootctl" "$startdir/src/omamobile-bootctl.c" ${LDFLAGS:-}
+}
 
 package() {
+  local lib=/usr/lib/omamobile/rango-fastboot-native unit
   install -Dm755 "$startdir/rango-fastboot-native" "$pkgdir/usr/bin/rango-fastboot-native"
-  local unit
-  for unit in rango-fastboot-console.service rango-fastboot-maintenance.target \
+  install -Dm755 "$startdir/rango-boot-ready" "$pkgdir$lib/rango-boot-ready"
+  install -Dm755 "$srcdir/omamobile-bootctl" "$pkgdir$lib/omamobile-bootctl"
+  for unit in rango-boot-ready.service rango-fastboot-console.service rango-fastboot-maintenance.target \
               rango-return-proof.socket rango-return-proof-lease.service rango-return-proof@.service; do
     install -Dm644 "$startdir/$unit" "$pkgdir/usr/lib/systemd/system/$unit"
   done
+  # Enabled by a vendor wants link, as omamobile-boot-success is on the
+  # Pixel device packages: the next boot runs it.
+  install -dm755 "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+  ln -s ../rango-boot-ready.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/rango-boot-ready.service"
   for unit in systemd-rfkill.socket systemd-rfkill.service; do
     install -Dm644 "$startdir/$unit.d/90-rango-maintenance.conf" \
       "$pkgdir/usr/lib/systemd/system/$unit.d/90-rango-maintenance.conf"
   done
+  install -Dm644 "$startdir/LICENSE.Apache-2.0" "$pkgdir/usr/share/licenses/$pkgname/LICENSE.Apache-2.0"
 }

@@ -1,0 +1,304 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Confirm a good Rango boot: slot B's success flag, then the boot marker.
+
+rango-boot-ready.service runs this once per boot, after multi-user.target,
+once USB SSH (usb0 at 172.16.42.1/24 and sshd) works.
+
+1. Slot B. When the running kernel is the paired build and boot_b holds the
+   paired image, this marks slot B successful in devinfo with
+   omamobile-bootctl, as Android's boot-control service does after a good
+   boot. The bootloader then stops spending a retry on every boot, so slot B
+   does not run out of retries and fall back to slot A. Before the write it
+   saves the whole devinfo partition. A slot already marked is left alone.
+2. Boot marker. After its last storage-guard pass, the initramfs writes this
+   boot's ID to root-boot-pending. While that file exists, the next boot
+   holds in the RAM rescue. Only after step 1 has succeeded, this renames it
+   to root-boot-ready, so the next boot starts the installed root.
+   rango-fastboot-native accepts either name for the current boot.
+
+Any failed check stops the run with the unit failed and the pending marker
+in place, so the next boot holds in the rescue rather than spend retries
+unnoticed. A failure before the devinfo write leaves devinfo unchanged; a
+failure after it (the read-back) is reported, with the backup kept. With
+--check, every check runs and the plan is printed, but nothing is written.
+"""
+
+import hashlib
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+
+STATE = Path("/var/lib/omamobile")
+PENDING = STATE / "root-boot-pending"
+READY = STATE / "root-boot-ready"
+BACKUPS = STATE / "devinfo-backups"
+BOOTCTL = "/usr/lib/omamobile/rango-fastboot-native/omamobile-bootctl"
+COMPATIBLE = b"google,lga-rango\0google,lga\0"
+# The pair this package release belongs to, as in rango-fastboot-native: the
+# notes of the d120 Rango kernel with the DSI host reset (GNU build ID
+# e2943859c55e158611722770ca2117f015a03807) and the boot image that holds it.
+PAIRED_NOTES = bytes.fromhex(
+    "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
+    "00040000001400000003000000474e5500e2943859c55e158611722770ca2117f015a03807"
+)
+PAIRED_BOOT_SHA256 = "1d3422413b6dc0ef81e20738ece936c917c861a263dff536f33d7a7af97bc90c"
+# omamobile-bootctl is built to accept this layout; the slot bytes follow
+# Google's boot-control HAL (see device/rango/FASTBOOT.md).
+DEVINFO_VERSION = "3.19"
+SUCCESSFUL = 0x02
+SLOT_B_FLAGS = 0x35
+USB_ADDRESS = " 172.16.42.1/24 "
+WAIT_SECONDS = 60
+
+
+class Refused(RuntimeError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise Refused(reason)
+
+
+class Machine:
+    """The running system. Tests replace it."""
+
+    def euid(self):
+        return os.geteuid()
+
+    def read_bytes(self, path):
+        return Path(path).read_bytes()
+
+    def read_text(self, path):
+        return Path(path).read_text()
+
+    def lstat(self, path):
+        try:
+            return os.lstat(path)
+        except FileNotFoundError:
+            return None
+
+    def partitions(self):
+        return sorted(Path("/sys/block").glob("sd*/sd*"))
+
+    def disk_of(self, device):
+        return Path("/sys/class/block", Path(device).name).resolve().parent.name
+
+    def run(self, *args):
+        return subprocess.run(args, capture_output=True, text=True, check=False)
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
+    def sha256(self, path):
+        digest = hashlib.sha256()
+        with open(path, "rb") as stream:
+            while chunk := stream.read(1 << 20):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def rename(self, source, target):
+        os.rename(source, target)
+
+    def unlink(self, path):
+        os.unlink(path)
+
+    def fsync_dir(self, path):
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def save_backup(self, path, data):
+        os.makedirs(path.parent, mode=0o700, exist_ok=True)
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            # An earlier run in this boot saved the same bytes.
+            require(Path(path).read_bytes() == data, f"{path} exists with other content")
+            return
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        self.fsync_dir(path.parent)
+
+
+def identity(machine):
+    require(machine.euid() == 0, "run as root")
+    require(machine.read_bytes("/sys/firmware/devicetree/base/compatible") == COMPATIBLE, "not a Rango")
+    lines = [line for line in machine.read_text("/proc/bootconfig").splitlines()
+             if re.match(r"^\s*androidboot\.slot_suffix\s*=", line)]
+    require(len(lines) == 1 and re.fullmatch(r'\s*androidboot\.slot_suffix\s*=\s*"_b"\s*', lines[0]),
+            "the bootloader did not report slot B")
+    boot = machine.read_text("/proc/sys/kernel/random/boot_id").strip()
+    require(re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", boot), "no boot ID")
+    return boot
+
+
+def usb_ssh_ready(machine):
+    for attempt in range(WAIT_SECONDS // 2 + 1):
+        address = machine.run("ip", "-4", "-o", "address", "show", "dev", "usb0")
+        sshd = machine.run("systemctl", "is-active", "--quiet", "sshd.service")
+        if address.returncode == 0 and USB_ADDRESS in address.stdout and sshd.returncode == 0:
+            return True
+        if attempt < WAIT_SECONDS // 2:
+            machine.sleep(2)
+    return False
+
+
+def marker_state(machine, path, boot):
+    metadata = machine.lstat(path)
+    if metadata is None:
+        return "absent"
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0:
+        return "foreign"
+    return "current" if machine.read_text(path) == boot + "\n" else "stale"
+
+
+def marker_plan(machine, boot):
+    """Check the markers before anything is written: None if already confirmed."""
+    pending, ready = marker_state(machine, PENDING, boot), marker_state(machine, READY, boot)
+    if pending == "absent" and ready == "current":
+        return None
+    require(pending == "current", f"the pending boot marker is {pending}; leaving it for the rescue")
+    require(ready in ("absent", "stale"), f"the ready boot marker is {ready}")
+    return ready
+
+
+def confirm_marker(machine, boot, check):
+    ready = marker_plan(machine, boot)
+    if ready is None:
+        return "boot marker already confirmed"
+    if check:
+        return f"would rename {PENDING.name} to {READY.name}"
+    if ready == "stale":
+        machine.unlink(READY)
+    machine.rename(PENDING, READY)
+    machine.fsync_dir(STATE)
+    return f"boot marker confirmed: {READY} holds {boot}"
+
+
+def find_partition(machine, name):
+    found = [part for part in machine.partitions()
+             if f"PARTNAME={name}" in machine.read_text(part / "uevent").splitlines()]
+    require(len(found) == 1, f"expected exactly one {name} partition, found {len(found)}")
+    return found[0]
+
+
+def not_paired(machine):
+    if machine.read_bytes("/sys/kernel/notes") != PAIRED_NOTES:
+        return "the running kernel is not the paired build"
+    if machine.sha256(f"/dev/{find_partition(machine, 'boot_b').name}") != PAIRED_BOOT_SHA256:
+        return "boot_b does not hold the paired boot image"
+    return None
+
+
+def slot_b(dump):
+    match = re.search(r"^slot b .*?\n((?:  .*\n)+)", dump, re.M)
+    require(match, "omamobile-bootctl printed no slot b")
+    fields = dict(re.findall(r"^  ([a-z-]+): +(\S+)", match.group(1), re.M))
+    require({"active", "successful", "unbootable", "retry-count"} <= fields.keys(),
+            "omamobile-bootctl printed an incomplete slot b")
+    return fields
+
+
+def read_devinfo(machine, device):
+    result = machine.run(BOOTCTL, "dump", device)
+    require(result.returncode == 0, f"omamobile-bootctl dump failed: {result.stderr.strip()}")
+    print(result.stdout, end="")
+    require(re.search(rf"^version: {re.escape(DEVINFO_VERSION)}\b", result.stdout, re.M),
+            f"devinfo is not version {DEVINFO_VERSION}")
+    return slot_b(result.stdout)
+
+
+def planned_change(result):
+    changes = re.findall(r"^  0x([0-9a-f]{2}): ([0-9a-f]{2}) -> ([0-9a-f]{2})$", result.stdout, re.M)
+    require(len(changes) == 1, f"omamobile-bootctl planned other than one byte: {result.stderr.strip()}")
+    offset, old, new = (int(value, 16) for value in changes[0])
+    require(offset == SLOT_B_FLAGS and new == old | SUCCESSFUL and new != old,
+            "omamobile-bootctl planned a change other than slot B's success flag")
+
+
+def mark_slot_b(machine, boot, check):
+    part = find_partition(machine, "devinfo")
+    disk, device = part.parent.name, f"/dev/{part.name}"
+    root = machine.run("findmnt", "-no", "SOURCE", "/").stdout.strip()
+    require(re.fullmatch(r"/dev/sd[a-z]+[0-9]+", root), f"the root is not a plain UFS partition: {root!r}")
+    root_disk = machine.disk_of(root)
+    require(re.fullmatch(r"sd[a-z]+", root_disk) and root_disk != disk, "devinfo shares a disk with the root")
+    require(machine.read_text(f"/sys/block/{disk}/ro").strip() == "1" and
+            machine.read_text(part / "ro").strip() == "1", "devinfo is not guarded read-only")
+    fields = read_devinfo(machine, device)
+    require(fields["active"] == "yes" and fields["unbootable"] == "no", "devinfo does not show slot B active and bootable")
+    if fields["successful"] == "yes":
+        return "slot B already marked successful"
+    reason = not_paired(machine)
+    require(not reason, f"slot B not marked: {reason}")
+    plan = machine.run(BOOTCTL, "mark-successful", device, "b")
+    print(plan.stdout, end="")
+    planned_change(plan)
+    if check:
+        return f"would back up {device} and mark slot B successful"
+    data = machine.read_bytes(device)
+    digest = hashlib.sha256(data).hexdigest()
+    backup = BACKUPS / f"devinfo-{boot}-{digest[:16]}.img"
+    machine.save_backup(backup, data)
+    print(f"devinfo backup: {backup} sha256 {digest}")
+    written = None
+    # A stop of the unit (SIGTERM to the whole cgroup) must not cut the window
+    # between --setrw and --setro short: hold those signals, here and in the
+    # children, until devinfo is read-only again.
+    held = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
+    signal.pthread_sigmask(signal.SIG_BLOCK, held)
+    try:
+        for target in (f"/dev/{disk}", device):
+            result = machine.run("blockdev", "--setrw", target)
+            require(result.returncode == 0, f"blockdev --setrw {target} failed")
+        written = machine.run(BOOTCTL, "mark-successful", device, "b", "--i-understand")
+        print(written.stdout, end="")
+    finally:
+        for target in (device, f"/dev/{disk}"):
+            machine.run("blockdev", "--setro", target)
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, held)
+    require(machine.read_text(f"/sys/block/{disk}/ro").strip() == "1" and
+            machine.read_text(part / "ro").strip() == "1", "devinfo did not return to read-only")
+    require(written.returncode == 0 and "written and verified" in written.stdout,
+            f"omamobile-bootctl write failed: {written.stderr.strip()}")
+    planned_change(written)
+    require(read_devinfo(machine, device)["successful"] == "yes", "slot B does not read back successful")
+    return "slot B marked successful"
+
+
+def main(argv, machine=None):
+    if argv not in ([], ["--check"]):
+        print("usage: rango-boot-ready [--check]", file=sys.stderr)
+        return 2
+    check = argv == ["--check"]
+    machine = machine or Machine()
+    try:
+        boot = identity(machine)
+        require(usb_ssh_ready(machine), "USB SSH is not ready; leaving the boot marker")
+        # The markers are checked before anything is written. Slot B is marked
+        # before the marker is confirmed: a boot that cannot be marked keeps
+        # its pending marker, so the next boot holds in the rescue instead of
+        # spending retries unnoticed.
+        marker_plan(machine, boot)
+        print(mark_slot_b(machine, boot, check))
+        print(confirm_marker(machine, boot, check))
+    except (Refused, OSError) as error:
+        print(f"rango-boot-ready: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

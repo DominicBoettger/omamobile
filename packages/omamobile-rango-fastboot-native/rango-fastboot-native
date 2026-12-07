@@ -50,8 +50,24 @@ RFKILL_FRAGMENTS = {
 }
 
 
+# The initramfs writes the pending marker after its last storage-guard pass.
+# rango-boot-ready renames it to the ready marker once USB SSH works, so that
+# the next boot does not hold in the rescue. Either file, holding this boot's
+# ID, shows that the boot came through the guarded initramfs.
+BOOT_MARKERS = ("/var/lib/omamobile/root-boot-pending", "/var/lib/omamobile/root-boot-ready")
+
+
 class Refused(RuntimeError):
     pass
+
+
+def guarded_marker(marker, boot):
+    try:
+        metadata = marker.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return (stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and
+            marker.read_text() == boot + "\n")
 
 
 class ActivationRefused(Refused):
@@ -181,10 +197,8 @@ class Machine:
             is_b = args == ["androidboot.slot_suffix=_b"]
         require(is_b, "requires a bootloader-reported guarded Slot B")
         boot = self.text("/proc/sys/kernel/random/boot_id").strip()
-        marker = Path("/var/lib/omamobile/root-boot-pending")
-        metadata = marker.stat(follow_symlinks=False)
-        require(stat.S_ISREG(metadata.st_mode) and metadata.st_uid == 0 and
-                marker.read_text() == boot + "\n", "current guarded boot marker is missing or different")
+        require(any(guarded_marker(Path(name), boot) for name in BOOT_MARKERS),
+                "current guarded boot marker is missing or different")
         return boot
 
     def console(self):

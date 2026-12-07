@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Confirm a good Rango boot (boot marker, slot B success)
+After=multi-user.target sshd.service
+ConditionPathExists=/var/lib/omamobile
+
+[Service]
+Type=oneshot
+# At most a minute waiting for USB SSH, then a 64 MiB hash and the write.
+TimeoutStartSec=5min
+ExecStart=/usr/lib/omamobile/rango-fastboot-native/rango-boot-ready
+
+[Install]
+WantedBy=multi-user.target

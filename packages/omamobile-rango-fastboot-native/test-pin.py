@@ -42,7 +42,10 @@ class NotesPinTests(unittest.TestCase):
         marker = Mock()
         marker.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG, st_uid=0)
         marker.read_text.return_value = boot + "\n"
-        path = {"/proc/bootconfig": bootconfig, "/var/lib/omamobile/root-boot-pending": marker}
+        ready = Mock()
+        ready.stat.side_effect = FileNotFoundError
+        path = {"/proc/bootconfig": bootconfig, "/var/lib/omamobile/root-boot-pending": marker,
+                "/var/lib/omamobile/root-boot-ready": ready}
         with patch.dict(code["Machine"].identity.__globals__, os=os_fixture, Path=path.__getitem__):
             self.assertEqual(machine.identity(), boot)
             for other in (bytes.fromhex((here / "kernel-e28-test.notes.hex").read_text()), baseline_notes, old_d120_notes, neutral_notes, notes[:-1], notes + b"\0", notes[:-1] + bytes([notes[-1] ^ 1])):
@@ -56,6 +59,22 @@ class NotesPinTests(unittest.TestCase):
                 machine.identity()
             bootconfig.read_text.return_value = 'androidboot.slot_suffix = "_b"\n'
             marker.read_text.return_value = "prior boot\n"
+            with self.assertRaisesRegex(Refused, "guarded boot marker is missing or different"):
+                machine.identity()
+            # rango-boot-ready renamed the pending marker after USB SSH came up.
+            marker.stat.side_effect = FileNotFoundError
+            ready.stat.side_effect = None
+            ready.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG, st_uid=0)
+            ready.read_text.return_value = boot + "\n"
+            self.assertEqual(machine.identity(), boot)
+            for mode, uid, text in ((stat.S_IFREG, 0, "prior boot\n"), (stat.S_IFLNK, 0, boot + "\n"),
+                                    (stat.S_IFDIR, 0, boot + "\n"), (stat.S_IFREG, 1000, boot + "\n")):
+                with self.subTest(mode=mode, uid=uid, text=text):
+                    ready.stat.return_value = SimpleNamespace(st_mode=mode, st_uid=uid)
+                    ready.read_text.return_value = text
+                    with self.assertRaisesRegex(Refused, "guarded boot marker is missing or different"):
+                        machine.identity()
+            ready.stat.side_effect = FileNotFoundError
             with self.assertRaisesRegex(Refused, "guarded boot marker is missing or different"):
                 machine.identity()
 

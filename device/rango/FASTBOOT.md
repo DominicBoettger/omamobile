@@ -15,7 +15,7 @@ over the USB ACM console.
 | Device tree | same commit, `lga-rango.dts` | Adds the scratchpad node `max77779sp@1` (`maxim,max77779sp-spmi`, SPMI USID 1). |
 | Kernel config | `device/rango/kernel.config` | `CONFIG_WATCHDOG_SYSFS=y`, so the helper can read the watchdog state. |
 | Initramfs | `initramfs/init` and two descriptor keys | Writes the boot marker and provides the USB gadget (see below). |
-| Package | `packages/omamobile-rango-fastboot-native` | The helper `rango-fastboot-native`, the console and maintenance units, and the rfkill drop-ins. |
+| Package | `packages/omamobile-rango-fastboot-native` | The helper `rango-fastboot-native`, the console and maintenance units, the rfkill drop-ins, and the boot confirmation `rango-boot-ready` with `omamobile-bootctl` (see below). |
 | Operator tool | `rango-acm-rendezvous.py` in the package directory | Signed requests over the ACM console. It is not installed by the package. |
 
 **Kernel.** `drivers/spmi/spmi-max77779-reboot.c` is built in when
@@ -37,6 +37,7 @@ the bootloader on Rango.
 - After its last storage-guard check, the initramfs writes the boot ID to
   `/var/lib/omamobile/root-boot-pending`, then hands over to systemd.
 - While that marker exists, the next boot holds in the initramfs.
+  `rango-boot-ready` renames it once USB SSH works (see below).
 - The initramfs also creates the USB gadget. Its ACM port `ttyGS0` and NCM
   interface `usb0` (172.16.42.1) survive the switch to the root.
 
@@ -52,12 +53,18 @@ The helper and the operator tool refuse to act unless every pin matches:
   1. Replace `kernel.notes.hex` and `PAIRED_NOTES`.
   2. Rename the old notes to `kernel-<name>-test.notes.hex` and add them to
      the refusals in `test-pin.py`.
-  3. Bump `pkgrel`.
-  4. Update `NATIVE_HASH` in the operator tool.
+  3. Copy the notes into `PAIRED_NOTES` in `rango-boot-ready`, and the
+     SHA-256 of the new boot image into `PAIRED_BOOT_SHA256`.
+  4. Bump `pkgrel`.
+  5. Update `NATIVE_HASH` in the operator tool.
+  Until the phone runs the new release, `rango-boot-ready` does not mark
+  slot B successful, so each boot spends one of its retries.
 - **Identity.** The helper also requires:
   - the `google,lga-rango` compatible and the scratchpad node;
   - slot `_b` in `/proc/bootconfig`;
-  - a root-owned boot marker holding the current boot ID.
+  - a root-owned boot marker holding the current boot ID:
+    `root-boot-pending`, or `root-boot-ready` once `rango-boot-ready` has
+    confirmed the boot.
 - **systemd.** `RFKILL_FRAGMENTS` pins the stock `systemd-rfkill.socket` and
   `systemd-rfkill.service`, and `RFKILL_DROPIN_HASH` pins the package's
   drop-in. A systemd update that changes those units needs a new release.
@@ -93,6 +100,61 @@ The helper and the operator tool refuse to act unless every pin matches:
    - Do not switch back to `default.target`. That would replay the boot
      services.
 
+## Boot confirmation
+
+`rango-boot-ready.service` runs `rango-boot-ready` once per boot, after
+`multi-user.target`. A vendor wants link enables it. It first waits up to a
+minute for `usb0` to carry 172.16.42.1/24 and for `sshd` to run. Then it
+checks the boot markers and does two things, in this order:
+
+1. **Slot B.** It marks slot B successful in `devinfo`, as Android's
+   boot-control service does after a good boot. Rango's bootloader takes a
+   retry from slot B on every boot that is not marked; with none left it
+   would start slot A, the GrapheneOS install that shares `userdata` with
+   the root.
+   - A slot that is already marked is left alone.
+   - Otherwise the running kernel must be the paired build
+     (`PAIRED_NOTES`), and `boot_b` must hold the paired image
+     (`PAIRED_BOOT_SHA256`).
+   - `devinfo` must be one partition, on another LUN than the root (a plain
+     `/dev/sdXN` partition), and read-only, as the storage guard leaves it.
+     Its layout must be version 3.19, and slot B must be active and
+     bootable.
+   - It first saves the whole partition to
+     `/var/lib/omamobile/devinfo-backups/`. Then it makes the LUN and the
+     partition writable, writes, and makes both read-only again. Stop
+     signals are held during that window.
+   - It accepts only one change: the success bit in slot B's flags byte,
+     0x35. Everything else in `devinfo` stays as it is.
+2. **Boot marker.** Only then does it rename
+   `/var/lib/omamobile/root-boot-pending` to `root-boot-ready`, so the next
+   boot starts the installed root instead of holding in the initramfs.
+   The initramfs looks only at the pending marker. The ready marker is what
+   the helper accepts once the pending one is gone.
+
+Only a regular, root-owned pending marker holding this boot's ID lets the
+run go on. Any failed check stops the run before the rename, with the unit
+failed. If the pending marker is still there, the next boot then holds in
+the rescue instead of silently spending a retry. A pending marker that is
+missing or not a regular file does not hold the next boot, and the run
+refuses it before anything is written.
+
+`omamobile-bootctl` is the boot-control port from the cheetah and lynx
+packages, byte for byte (`src/omamobile-bootctl.c`, Apache-2.0). Its write
+path was checked against version 3.15 on cheetah. This package builds it
+with `OMAMOBILE_DEVINFO_EXTRA_MINOR=19`, so it also writes 3.19, the version
+Rango's bootloader keeps. On Rango, the retry count and the active flag were
+seen to follow Google's layout: slot A at 0x30 and slot B at 0x34, each a
+retry count and a flags byte (bit 0 unbootable, bit 1 successful, bit 2
+active). That the bootloader honours bit 1 as "successful", and so stops
+taking retries, has not been seen yet: the first reboot after the first
+mark is the test (slot B must still have 3 retries). The dump still labels
+3.19 "NOT the verified layout", because that text is part of the shared
+source.
+
+`rango-boot-ready --check` runs every check and prints the planned change
+without writing anything.
+
 ## Operator tool
 
 `rango-acm-rendezvous.py` carries one signed verb per round over the ACM
@@ -120,11 +182,17 @@ In the package directory, run:
     python3 -B test-native.py
     python3 -B test-pin.py
     python3 -B test-rendezvous.py
+    python3 -B test-boot-ready.py
 
-They mock the hardware, systemd and SSH edges. On the phone, a signed request
-reached ABL Fastboot with release 0.1.1-10.2. That release has the same code,
-but pins the kernel build before this one, and its two modem refusal
-messages read differently.
+They mock the hardware, systemd and SSH edges. `test-boot-ready.py` builds
+`omamobile-bootctl` for the host and runs it on devinfo images: every flags
+value of slot B on seven layout versions, with and without
+`--i-understand`.
+
+On the phone, a signed request reached ABL Fastboot with release 0.1.1-10.2.
+Since then the helper pins a newer kernel, words two modem refusals
+differently and accepts the ready marker; its request path is unchanged. `rango-boot-ready` has not run on
+the phone yet.
 
 ## Open
 
