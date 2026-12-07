@@ -19,7 +19,11 @@ import time
 
 RELEASE = "7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120"
 KERNEL_NOTES = "912db8b126bfd0fa7446f7a3579d6827712cdf6606bc4ad879b76afc690ba048"
-NATIVE_HELPER = "f8c9ed86907a4d1b5c727c07fffe8db0b6af30166b724ebebc096caefe3b99b0"
+NATIVE_HELPER = "2a8241be5f87aea40b835ade7d828e0d064db47bc2d2b020ffdfaffa3a7421dc"
+# The initramfs writes the pending marker; once USB SSH works,
+# rango-boot-ready (omamobile-rango-fastboot-native 0.1.1-11) renames it to
+# the ready marker. Either one, holding this boot's ID, marks a guarded boot.
+BOOT_MARKERS = ("/var/lib/omamobile/root-boot-pending", "/var/lib/omamobile/root-boot-ready")
 FIRMWARE_SHA = "88956458b160f944853b5c5190d4ff9099bf39833674e3c36af36e42caef65bd"
 FIRMWARE_LIMIT = 16 * 1024 * 1024
 MODULES = {
@@ -147,11 +151,15 @@ def identity(machine):
     boot_id = machine.text("/proc/sys/kernel/random/boot_id")
     require(re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", boot_id),
             "invalid boot identity")
-    marker = machine.path("/var/lib/omamobile/root-boot-pending")
-    info = marker.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
-            marker.read_bytes() == (boot_id + "\n").encode(),
-            "current guarded boot marker missing or different")
+    def current(name):
+        marker = machine.path(name)
+        try:
+            info = marker.lstat()
+        except FileNotFoundError:
+            return False
+        return (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and
+                marker.read_bytes() == (boot_id + "\n").encode())
+    require(any(current(name) for name in BOOT_MARKERS), "current guarded boot marker missing or different")
     require(machine.text("/proc/1/comm") == "systemd" and
             machine.command("/usr/bin/findmnt", "-nro", "SOURCE,FSTYPE", "/") == "/dev/sda35 ext4",
             "expected the normal Rango ext4 root")

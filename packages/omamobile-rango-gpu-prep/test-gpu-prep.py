@@ -145,7 +145,8 @@ class Tests(unittest.TestCase):
             original = prep.Path.lstat
             def fakeroot(path):
                 st = original(path)
-                if path == self.m.path("/var/lib/omamobile/root-boot-pending"):
+                if path in (self.m.path("/var/lib/omamobile/root-boot-pending"),
+                            self.m.path("/var/lib/omamobile/root-boot-ready")):
                     fields = list(st)
                     fields[4] = 0
                     return os.stat_result(fields)
@@ -194,6 +195,24 @@ class Tests(unittest.TestCase):
         self.assertFalse(self.m.exists(prep.RUN / "attempted"))
         self.fw.write_bytes(FW)
         self.assertEqual(self.action(), "prepared /dev/dri/renderD128")
+
+    def test_ready_marker_counts_as_the_guarded_boot(self):
+        pending = self.m.path("/var/lib/omamobile/root-boot-pending")
+        ready = self.m.path("/var/lib/omamobile/root-boot-ready")
+        pending.rename(ready)
+        self.assertEqual(self.action("check"), "preflight passed")
+        for wrong in (b"old boot\n", (BOOT + "\n").encode() + b"x"):
+            with self.subTest(wrong=wrong):
+                ready.write_bytes(wrong)
+                with self.assertRaisesRegex(prep.Refused, "guarded boot marker"):
+                    self.action("check")
+        ready.unlink()
+        ready.symlink_to(pending)
+        pending.write_bytes((BOOT + "\n").encode())
+        pending.unlink()
+        with self.assertRaisesRegex(prep.Refused, "guarded boot marker"):
+            self.action("check")
+        self.assertEqual(self.m.calls, [])
 
     def test_other_boot_or_helper_or_modem_refused_without_mutation(self):
         for path, wrong, valid in (

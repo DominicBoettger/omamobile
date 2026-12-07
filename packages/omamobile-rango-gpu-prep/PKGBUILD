@@ -1,23 +1,33 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-gpu-prep
 pkgver=0.1.0
-pkgrel=2.4
+pkgrel=2.5
 pkgdesc='Manually prepare the pinned PowerVR drivers on guarded Rango d120'
 arch=(aarch64)
 url='https://github.com/freesilicon/omamobile'
 license=(MIT GPL-2.0-only)
-depends=(python kmod systemd util-linux omamobile-device-rango 'omamobile-rango-fastboot-native=0.1.1-10.4')
+depends=(python kmod systemd util-linux omamobile-device-rango 'omamobile-rango-fastboot-native=0.1.1-11')
 options=(!strip !debug)
-source=(gpu-prep-input.tar.gz)
-sha256sums=(06542ecff9dff9b3aae6f5f1af58c2094c170eed4f407f7c7a7a9eb3ee883d45)
+
+# The two modules are built from the linux-omamobile tag
+# rango-tested/gpu-d120-modules and are not committed: put them in
+# prebuilt/modules/ (see README.txt). They must match these digests, which
+# rango-gpu-prep pins as well.
+prepare() {
+    cd "$startdir/prebuilt/modules"
+    sha256sum -c - <<'SUMS'
+cecbddc7534be75a4de7891aa3df9f54bcd31a89f6e25a1c12a685857f1ada95  clk-lga-gpu-pf-state.ko
+0891ed122733a97e324f42b110967fca4800009292391cdadbb300373b80850b  powervr.ko
+SUMS
+}
 
 package() {
-    install -Dm755 "$srcdir/payload/rango-gpu-prep" "$pkgdir/usr/bin/rango-gpu-prep"
+    install -Dm755 "$startdir/payload/rango-gpu-prep" "$pkgdir/usr/bin/rango-gpu-prep"
     local name
     for name in clk-lga-gpu-pf-state powervr; do
-        install -Dm644 "$srcdir/payload/modules/$name.ko"             "$pkgdir/usr/lib/omamobile/rango-gpu-prep/modules/$name.ko"
+        install -Dm644 "$startdir/prebuilt/modules/$name.ko" "$pkgdir/usr/lib/omamobile/rango-gpu-prep/modules/$name.ko"
     done
-    install -Dm644 "$srcdir/README.txt" "$pkgdir/usr/share/doc/$pkgname/README.txt"
-    install -Dm644 "$srcdir/MIT" "$pkgdir/usr/share/licenses/$pkgname/MIT"
-    install -Dm644 "$srcdir/GPL-2.0" "$pkgdir/usr/share/licenses/$pkgname/GPL-2.0"
+    install -Dm644 "$startdir/README.txt" "$pkgdir/usr/share/doc/$pkgname/README.txt"
+    install -Dm644 "$startdir/MIT" "$pkgdir/usr/share/licenses/$pkgname/MIT"
+    install -Dm644 "$startdir/GPL-2.0" "$pkgdir/usr/share/licenses/$pkgname/GPL-2.0"
 }
