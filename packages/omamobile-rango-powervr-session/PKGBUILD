@@ -1,0 +1,21 @@
+pkgname=omamobile-rango-powervr-session
+pkgver=0.1.0
+pkgrel=3.12
+pkgdesc='Opt-in PowerVR SDDM session for the pinned Rango d120 stack'
+arch=(aarch64)
+license=(BSD-3-Clause MIT)
+depends=(bash coreutils hyprland uwsm mesa omamobile-omarchy omamobile-device-rango)
+options=(!strip !debug)
+source=(profile-input.tar.gz)
+sha256sums=(b7f447bc24d66693187d0bfe949afbdacac7be25c3de9d485ad38d69c0ccc474)
+
+package() {
+    install -d "$pkgdir/usr/lib/omamobile/rango-powervr-session"
+    cp -a "$srcdir/payload/." "$pkgdir/usr/lib/omamobile/rango-powervr-session/"
+    install -Dm644 "$srcdir/omarchy-powervr-experimental.desktop"         "$pkgdir/usr/share/wayland-sessions/omarchy-powervr-experimental.desktop"
+    install -Dm644 "$srcdir/LICENSE-Hyprland" "$pkgdir/usr/share/licenses/$pkgname/Hyprland"
+    install -Dm644 "$srcdir/Mesa-LICENSE.rst" "$pkgdir/usr/share/licenses/$pkgname/Mesa-LICENSE.rst"
+    cp -a "$srcdir/Mesa-licenses" "$pkgdir/usr/share/licenses/$pkgname/"
+    install -d "$pkgdir/usr/share/doc/$pkgname"
+    install -m644 "$srcdir"/{README.md,Hyprland-BUILD.txt,*patch} "$pkgdir/usr/share/doc/$pkgname/"
+}

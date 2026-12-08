@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Use as the last wrapper immediately before the exact temporary Hyprland ELF.
+set -euo pipefail
+if (( $# < 5 )) || [[ $1 != --on && $1 != --off ]]; then
+    echo "usage: run-unlayered --on|--off ICD_JSON ICD_ELF HYPRLAND_SHA256 HYPRLAND_EXECUTABLE [args...]" >&2
+    exit 2
+fi
+mode=$1
+manifest=$(realpath -e -- "$2")
+icd=$(realpath -e -- "$3")
+expected_hash=$4
+program=$(realpath -e -- "$5")
+shift 5
+actual_hash=$(sha256sum -- "$program")
+[[ ${actual_hash%% *} == "$expected_hash" ]]
+python3 - "$manifest" "$icd" <<'PY'
+import json
+from pathlib import Path
+import sys
+manifest, icd = map(Path, sys.argv[1:])
+library = json.loads(manifest.read_text())["ICD"]["library_path"]
+assert (manifest.parent / library).resolve(strict=True) == icd
+PY
+options=()
+if [[ $mode == --on ]]; then
+    options+=("RANGO_PVR_CACHED_UPLOAD_ICD=$icd" "RANGO_PVR_CACHED_UPLOAD_EXE=$program")
+fi
+exec env -u VK_INSTANCE_LAYERS -u VK_LAYER_PATH -u VK_ADD_LAYER_PATH \
+    -u VK_LOADER_LAYERS_ENABLE -u VK_LOADER_LAYERS_ALLOW -u VK_ICD_FILENAMES \
+    -u VK_ADD_DRIVER_FILES -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE \
+    -u VK_LOADER_SETTINGS_PATH -u ZINK_DEBUG \
+    -u RANGO_PVR_HOST_UPLOAD_ICD -u RANGO_PVR_HOST_UPLOAD_EXE \
+    -u RANGO_PVR_CACHED_UPLOAD_ICD -u RANGO_PVR_CACHED_UPLOAD_EXE \
+    "VK_DRIVER_FILES=$manifest" 'VK_LOADER_LAYERS_DISABLE=~all~' RANGO_PVR_UNLAYERED=1 \
+    GALLIUM_THREAD=false mesa_glthread=false "${options[@]}" "$program" "$@"

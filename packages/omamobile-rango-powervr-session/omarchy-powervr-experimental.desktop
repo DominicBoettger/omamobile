@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Omarchy (PowerVR, experimental)
+Comment=Rango PowerVR session using the Omarchy lock and Hyprland watchdog
+Exec=/usr/lib/omamobile/rango-powervr-session/start
+TryExec=/usr/lib/omamobile/rango-powervr-session/start
+DesktopNames=Hyprland
+Type=Application

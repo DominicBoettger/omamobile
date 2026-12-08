@@ -1,0 +1,55 @@
+diff --git i/src/render/OpenGL.cpp w/src/render/OpenGL.cpp
+index cb2801c..8f63afb 100644
+--- i/src/render/OpenGL.cpp
++++ w/src/render/OpenGL.cpp
+@@ -1500,7 +1500,16 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
+     if (data.motionBlur.enabled)
+         shaderFeatures |= SH_FEAT_MOTION_BLUR;
+ 
+-    if (data.discardActive)
++    bool discardActive = data.discardActive;
++    if (discardActive && texType != TEXTURE_EXTERNAL && !(shaderFeatures & (SH_FEAT_RGBA | SH_FEAT_BLUR | SH_FEAT_MOTION_BLUR))) {
++        // The surface shader supplies alpha 1.0 for RGBX. Its two discard
++        // predicates are uniform, so skip the whole draw or use the no-discard variant.
++        if (((data.discardMode & DISCARD_OPAQUE) && alpha == 1.F) || ((data.discardMode & DISCARD_ALPHA) && 1.F <= data.discardOpacity))
++            return {};
++        discardActive = false;
++    }
++
++    if (discardActive)
+         shaderFeatures |= SH_FEAT_DISCARD;
+ 
+     const bool EXPLICIT_SCENE = ctx.sceneResources() && ctx.sceneResources()->bufferDescription().has_value();
+@@ -1570,7 +1579,7 @@ WP<CShader> CHyprOpenGLImpl::renderToFBInternal(CRenderContext& ctx, SP<ITexture
+         data.blurAlphaMatte->bind();
+     }
+ 
+-    if (data.discardActive) {
++    if (discardActive) {
+         shader->setUniformInt(SHADER_DISCARD_OPAQUE, !!(data.discardMode & DISCARD_OPAQUE));
+         shader->setUniformInt(SHADER_DISCARD_ALPHA, !!(data.discardMode & DISCARD_ALPHA));
+         shader->setUniformFloat(SHADER_DISCARD_ALPHA_VALUE, data.discardOpacity);
+@@ -1667,6 +1676,11 @@ void CHyprOpenGLImpl::renderTextureInternal(CRenderContext& ctx, SP<ITexture> te
+ 
+     auto shader = useScreenShader ? renderScreenShaderInternal(ctx) : renderToFBInternal(ctx, tex, data, tex->m_type, newBox);
+ 
++    if (!shader) {
++        tex->unbind();
++        return;
++    }
++
+     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
+     shader->setUniformInt(SHADER_TEX, 0);
+     const bool  CUSTOMUV   = data.allowCustomUV && data.primarySurfaceUVTopLeft != Vector2D(-1, -1);
+@@ -1760,6 +1774,11 @@ void CHyprOpenGLImpl::renderTextureMesh(CRenderContext& ctx, SP<ITexture> tex, c
+ 
+     auto shader = renderToFBInternal(ctx, tex, data, tex->m_type, newBox);
+ 
++    if (!shader) {
++        tex->unbind();
++        return;
++    }
++
+     shader->setUniformMatrix3fv(SHADER_PROJ, 1, GL_TRUE, glMatrix.getMatrix());
+     shader->setUniformInt(SHADER_TEX, 0);
+     GLCALL(glBindVertexArray(shader->getUniformLocation(SHADER_SHADER_UV_VAO)));

@@ -1,0 +1,8 @@
+{
+  "ICD": {
+    "api_version": "1.4.368",
+    "library_arch": "64",
+    "library_path": "../lib/libvulkan_powervr_mesa.so"
+  },
+  "file_format_version": "1.0.1"
+}

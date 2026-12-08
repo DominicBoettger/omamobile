@@ -1,0 +1,45 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+profile=/usr/lib/omamobile/rango-powervr-session
+fail() {
+    printf 'Omarchy PowerVR: %s. Select Omarchy for the software session.\n' "$1" >&2
+    exit 1
+}
+
+(cd "$profile" && sha256sum --quiet -c SHA256SUMS) || fail 'profile payload differs from the package pin'
+sha256sum --quiet -c "$profile/HOST-SHA256SUMS" || fail 'kernel, GPU module or desktop library differs from the canary pin'
+[[ $(readlink -f /usr/lib/libaquamarine.so.15) == /usr/lib/libaquamarine.so.0.16.0 ]] ||
+    fail 'the active Aquamarine SONAME points to a different file'
+[[ $(readlink -f /usr/lib/dri/zink_dri.so) == /usr/lib/dri/libdril_dri.so ]] ||
+    fail 'the active Zink entry points to a different DRI library'
+
+params=/sys/module/powervr/parameters
+for setting in laguna_color_render=Y laguna_test_d24s8=Y laguna_demand_khz=1094000 laguna_demand_hold_ms=36; do
+    name=${setting%=*}
+    file=$params/$name
+    [[ -r $file && $(<"$file") == "${setting#*=}" ]] || fail "GPU module parameter $name has the wrong value"
+done
+
+kms=
+for connector in /sys/class/drm/card*-DSI-1; do
+    [[ -d $connector ]] || continue
+    card=${connector##*/}
+    card=${card%-DSI-1}
+    [[ -c /dev/dri/$card && -d /sys/class/drm/$card-DSI-2 ]] || continue
+    driver=$(readlink -f "/sys/class/drm/$card/device/driver" || :)
+    [[ ${driver##*/} == dc9x00 ]] || continue
+    [[ -z $kms ]] || fail 'multiple dc9x00 KMS cards match'
+    kms=/dev/dri/$card
+done
+[[ -n $kms ]] || fail 'dc9x00 card with both panel connectors is unavailable'
+
+for render in /sys/class/drm/renderD*; do
+    [[ -c /dev/dri/${render##*/} ]] || continue
+    driver=$(readlink -f "$render/device/driver" || :)
+    if [[ ${driver##*/} == powervr ]]; then
+        printf '%s\n' "$kms"
+        exit 0
+    fi
+done
+fail 'no PowerVR render node is available'

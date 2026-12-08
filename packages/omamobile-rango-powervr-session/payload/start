@@ -1,0 +1,6 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+profile=/usr/lib/omamobile/rango-powervr-session
+"$profile/preflight" >/dev/null
+exec /usr/bin/uwsm start -g -1 -e -D Hyprland -- "$profile/run-session" "$@"

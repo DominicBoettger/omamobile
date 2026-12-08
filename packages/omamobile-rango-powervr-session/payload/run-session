@@ -1,0 +1,15 @@
+#!/usr/bin/bash
+set -euo pipefail
+
+profile=/usr/lib/omamobile/rango-powervr-session
+kms=$("$profile/preflight")
+unset LD_PRELOAD LD_LIBRARY_PATH
+unset AQ_NO_AUX_RENDERER AQ_DEFER_PRIMARY_RENDERER
+unset LIBGL_ALWAYS_SOFTWARE GBM_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE QT_QUICK_BACKEND
+unset VK_ICD_FILENAMES
+export AQ_DRM_DEVICES="$kms" EGL_PLATFORM=gbm GALLIUM_DRIVER=zink
+export LAGUNA_RENDER_MODE=pvr-volcanic PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
+export VK_DRIVER_FILES="$profile/icd/powervr_mesa_icd.aarch64.json"
+export LAGUNA_PVR_ICD="$VK_DRIVER_FILES"
+export OMARCHY_SHELL_ENV_DIR="$profile/shell-env"
+exec /usr/bin/start-hyprland --path "$profile/run-gpu" -- "$@"
