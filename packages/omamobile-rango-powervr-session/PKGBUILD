@@ -1,13 +1,13 @@
 pkgname=omamobile-rango-powervr-session
 pkgver=0.1.0
-pkgrel=4
+pkgrel=5
 pkgdesc='Opt-in PowerVR SDDM session for the pinned Rango d120 stack'
 arch=(aarch64)
 license=(BSD-3-Clause MIT)
 depends=(bash coreutils hyprland uwsm mesa omamobile-omarchy omamobile-device-rango)
 options=(!strip !debug)
 source=(profile-input.tar.gz)
-sha256sums=(2b7d80d47e72d09edf8d93b4ee740d8f5711fa8154cb7d255b562e0e068ae82d)
+sha256sums=(9f0827b5375e65c7449db0b89432dd22f74d192ca20267d76f8a4700882e00c5)
 
 package() {
     install -d "$pkgdir/usr/lib/omamobile/rango-powervr-session"

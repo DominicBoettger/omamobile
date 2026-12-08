@@ -1,5 +1,33 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Binaries of the 0.1.0-4 payload
+# Binaries of the 0.1.0-5 payload
+
+Release 0.1.0-5 is the 0.1.0-4 payload (described below) with a new
+Vulkan ICD. Everything else is unchanged, including the pin to the
+powervr.ko of gpu-prep 0.1.0-3. It was built with this PKGBUILD from a
+`profile-input.tar.gz` (sha256
+`9f0827b5375e65c7449db0b89432dd22f74d192ca20267d76f8a4700882e00c5`), made from 3.12's input by rango-integration
+`ops/gpu/session-pkg/make-variant.py` (`--icd`, `--powervr-note`
+eb0f12a6), as 0.1.0-4's.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `681950e705fbf05ddc591a88a8642e167006f81a315fcb8e0b2d8f31cd3f8f24` | DominicBoettger/mesa `rango-wip/pvr-release-5` 8b44a70e, see below |
+
+The ICD branch is 0.1.0-4's ICD source f802c16c (`rango/pvr-d120-icd-2`)
+plus, in this order:
+1. f1c29537 "pvr/volcanic: pack the sampler's LOD clamp and bias" (R-041;
+   hub run r041-sampler-1 PASS);
+2. 5ee24b6e "pvr/csbgen: correct the Volcanic ISP_ZLSCTL load and store
+   bit positions" (cherry-pick of 7bf19fea; goal 2, R-024);
+3. 8b44a70e "pvr/volcanic: store both aspects of a shared D24S8
+   attachment together" (cherry-pick of 830d2041; goal 2).
+
+Commits 2 and 3 were tested on the device as 0.1.0-4.4 (hub run
+goal2-fix-1, with a diagnostic fragment-job log that this release does
+not carry). The release ICD carries no diagnostics. The ICD is built with
+the tested-ICD recipe below, from a `git archive` of 8b44a70e.
+
+## Binaries of the 0.1.0-4 payload
 
 Release 0.1.0-4 is the tested 0.1.0-3.12 payload (described below) with a
 new Vulkan ICD, pinned to the powervr.ko of gpu-prep 0.1.0-3. It was built
