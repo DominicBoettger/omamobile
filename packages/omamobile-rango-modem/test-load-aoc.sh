@@ -5,7 +5,7 @@
 # Run: bash test-load-aoc.sh
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-FAILS=0 DIRS=()
+FAILS=0 DIRS=() BOOT=0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0
 trap 'for d in "${DIRS[@]}"; do rm -rf "${d:?}"; done' EXIT
 check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; FAILS=$((FAILS + 1)); fi; }
 
@@ -14,6 +14,7 @@ setup() {
   DIRS+=("$W")
   mkdir -p "$T/run" "$T/sys/kernel" "$T/sys/module" "$T/usr/lib/omamobile/rango-modem/modules/voice" "$T/etc/omamobile" "$W/bin"
   : > "$T/etc/omamobile/rango-modem-voice-enable"
+  mkdir -p "$T/proc/sys/kernel/random"; echo "$BOOT" > "$T/proc/sys/kernel/random/boot_id"
   printf notes > "$T/sys/kernel/notes"
   printf notifier > "$T/usr/lib/omamobile/rango-modem/modules/voice/modem_notifier.ko"
   printf aoc > "$T/usr/lib/omamobile/rango-modem/modules/voice/snd-soc-lga-aoc.ko"
@@ -53,7 +54,8 @@ check "good: exit 0" "[[ $rc == 0 ]]"
 check "good: sound core, notifier, then the AoC with ap_voice=1" \
   "[[ \$(log) == \$'modprobe -a snd snd-pcm snd-soc-core\ninsmod modem_notifier.ko \ninsmod snd-soc-lga-aoc.ko ap_voice=1' ]]"
 check "good: ap_voice is Y" "[[ \$(cat $T/sys/module/snd_soc_lga_aoc/parameters/ap_voice) == Y ]]"
-go; check "second request: nothing loaded again" "[[ \$(log | wc -l) == 3 ]]"
+check "good: the switch is consumed for this boot" "[[ ! -e $T/etc/omamobile/rango-modem-voice-enable && -f $T/etc/omamobile/rango-modem-voice-enable.consumed-$BOOT ]]"
+go; check "second request (switch consumed): no further insmod, the no-op tree modprobe" "[[ \$(grep -c ^insmod $T/log) == 2 && \$(tail -1 $T/log) == 'modprobe --ignore-install snd_soc_lga_aoc' ]]"
 
 setup; mkdir "$T/sys/module/modem_notifier"; go
 check "notifier already loaded: not inserted again" "! log | grep -q modem_notifier && log | grep -q 'snd-soc-lga-aoc.ko ap_voice=1'"
@@ -69,6 +71,11 @@ done
 
 setup; FAKE_FAIL=snd-soc-lga-aoc.ko go
 check "voice driver fails to load: tree driver" "log | tail -1 | grep -qx 'modprobe --ignore-install snd_soc_lga_aoc'"
+setup; mkdir "$T/etc/omamobile/rango-modem-voice-enable.consumed-$BOOT"; go
+check "switch cannot be consumed: tree driver, no insmod" \
+  "[[ \$(log) == 'modprobe --ignore-install snd_soc_lga_aoc' ]] && grep -q 'could not be consumed' $W/err"
+setup; printf x >> "$T/sys/kernel/notes"; go
+check "a failed check still consumes the switch (one attempt per arming)" "[[ ! -e $T/etc/omamobile/rango-modem-voice-enable ]]"
 setup; s=$SECONDS; FAKE_HANG=snd-soc-lga-aoc.ko go
 check "a hanging load is cut at the time limit: tree driver" \
   "(( SECONDS - s < 20 )) && log | tail -1 | grep -qx 'modprobe --ignore-install snd_soc_lga_aoc'"

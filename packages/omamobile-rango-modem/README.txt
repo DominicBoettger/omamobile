@@ -42,13 +42,15 @@ device package's modules-load.d and the platform alias alike).
 
 Without the switch file /etc/omamobile/rango-modem-voice-enable nothing
 changes against 0.1.0: load-aoc loads the installed tree's driver at once
-(modprobe --ignore-install) and prepare loads the 0.1.0 set. With the
-switch, load-aoc checks the d120 kernel and both modules' sha256, loads the
-sound core from the tree, then modem_notifier.ko and snd-soc-lga-aoc.ko
-ap_voice=1, each step bounded to 10 s; on any failure it loads the tree's
-driver. prepare then loads voice/cpif.ko and requires the notifier and
-ap_voice=Y, and refuses otherwise. The switch takes effect at the next
-boot; a run sets it and its way back removes it and reboots. The
+(modprobe --ignore-install) and prepare loads the 0.1.0 set. The switch
+arms the next boot only: load-aoc first consumes it (renames it to
+rango-modem-voice-enable.consumed-<boot id> and syncs; if that fails, the
+tree's driver), so a hang or crash of the call-audio driver cannot repeat
+in the following boot. It then checks the d120 kernel and both modules'
+sha256, loads the sound core from the tree, then modem_notifier.ko and
+snd-soc-lga-aoc.ko ap_voice=1, each step bounded to 10 s; on any failure
+it loads the tree's driver. prepare loads voice/cpif.ko and requires the
+notifier and ap_voice=Y only in the boot that consumed the switch. The
 installed module tree is never changed.
 
 build-voice.sh <linux clone> 1765997cd 85c51ae33 <new work dir> builds

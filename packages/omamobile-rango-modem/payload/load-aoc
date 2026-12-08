@@ -4,9 +4,12 @@
 # (/usr/lib/modprobe.d/60-rango-modem-voice.conf). It runs early, from udev
 # (the platform alias) or systemd-modules-load, in every boot.
 #
-# Opt-in: without the switch file /etc/omamobile/rango-modem-voice-enable it
-# loads the installed tree's driver at once, unchanged. With the switch it
-# loads this package's call-audio AoC driver with ap_voice=1 (read-only once
+# Opt-in, for one boot: without the switch file
+# /etc/omamobile/rango-modem-voice-enable it loads the installed tree's
+# driver at once, unchanged. With the switch it first consumes it (renames
+# it to rango-modem-voice-enable.consumed-<boot id> and syncs), so that a
+# hang or crash of the call-audio driver cannot repeat in the next boot;
+# if that fails it loads the tree's driver. Then it loads this package's call-audio AoC driver with ap_voice=1 (read-only once
 # loaded, so it must be the first bind) and the modem notifier the driver
 # and the call-audio cpif.ko need, after checking the d120 kernel and the
 # bytes of both modules. Every step is local (no network, no other unit) and
@@ -35,6 +38,13 @@ bounded() { timeout -k 2 "$LIMIT" "$@"; }
 exec 9> "$T/run/omamobile-rango-modem-aoc.lock" || fallback "no lock"
 flock -w "$LIMIT" 9 || fallback "lock not free within ${LIMIT}s"
 [[ -d $T/sys/module/snd_soc_lga_aoc ]] && exit 0
+[[ -f $T$SWITCH && ! -L $T$SWITCH ]] || tree  # consumed by the other caller
+
+boot=$(cat "$T/proc/sys/kernel/random/boot_id" 2>/dev/null) || fallback "no boot id"
+[[ $boot =~ ^[0-9a-f-]{36}$ ]] || fallback "no boot id"
+bounded mv -fT "$T$SWITCH" "$T$SWITCH.consumed-$boot" || fallback "the switch could not be consumed"
+bounded sync "$T$(dirname "$SWITCH")" || fallback "the consumed switch could not be synced"
+say "switch consumed for boot $boot"
 
 [[ -n $T || $(uname -r) == "$RELEASE" ]] || fallback "not the d120 kernel release"
 same "$T/sys/kernel/notes" "$NOTES" || fallback "kernel notes are not 912db8b1"

@@ -19,11 +19,12 @@ The modules of this package stay in /usr/lib/omamobile/rango-modem/modules
 the other five come from the installed d120 module tree. Every module is
 checked by sha256 and vermagic first.
 
-Call audio (0.2.0, opt-in): only with the switch file
-/etc/omamobile/rango-modem-voice-enable, prepare loads modules/voice/cpif.ko
-(the modem notifier interface) in place of modules/cpif.ko, and requires
-modem_notifier and the call-audio AoC driver (ap_voice=Y), which load-aoc
-loaded at boot. Without the switch it loads exactly the set of 0.1.0.
+Call audio (0.2.0, opt-in, one boot): only if load-aoc consumed the switch
+/etc/omamobile/rango-modem-voice-enable in this boot (it left
+rango-modem-voice-enable.consumed-<this boot id>), prepare loads
+modules/voice/cpif.ko (the modem notifier interface) in place of
+modules/cpif.ko, and requires modem_notifier and the call-audio AoC driver
+(ap_voice=Y). Otherwise it loads exactly the set of 0.1.0.
 
 One attempt per boot: a second start of the unit in the same boot is
 refused; reboot instead. Nothing is retried, unloaded or unbound. Each
@@ -263,7 +264,8 @@ def main():
         return 1
     (p(RUN) / "attempt").write_text(boot + "\n")
     try:
-        voice = p(SWITCH).is_file() and not p(SWITCH).is_symlink()
+        consumed = p(SWITCH.with_name(f"{SWITCH.name}.consumed-{boot}"))
+        voice = consumed.is_file() and not consumed.is_symlink()
         say(f"VOICE={'on' if voice else 'off'}")
         gates(boot, voice)
         say("GATES=PASS")

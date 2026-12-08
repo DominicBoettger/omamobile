@@ -176,7 +176,7 @@ def case(name, setup=None, pins_change=None, **env):
 
 def voice_on(t):
     (t / "etc/omamobile").mkdir(parents=True, exist_ok=True)
-    (t / "etc/omamobile/rango-modem-voice-enable").write_text("")
+    (t / f"etc/omamobile/rango-modem-voice-enable.consumed-{BOOT}").write_text("")
     (t / "sys/module/modem_notifier").mkdir(parents=True)
     (t / "sys/module/snd_soc_lga_aoc/parameters").mkdir(parents=True)
     (t / "sys/module/snd_soc_lga_aoc/parameters/ap_voice").write_text("Y\n")
@@ -206,9 +206,13 @@ def main():
           and out.splitlines()[-1] == "RESULT=PASS prepared", out)
     check("voice: the call-audio cpif in the tested order",
           loaded(t) == [("voice/cpif.ko" if x == "cpif.ko" else x) for x in ORDER], loaded(t))
+    t, rc, out, _ = case("armed, not consumed", setup=lambda t: (voice_on(t), (t / f"etc/omamobile/rango-modem-voice-enable.consumed-{BOOT}").rename(
+                             t / "etc/omamobile/rango-modem-voice-enable")))
+    check("an armed switch not consumed at boot: plain cpif", rc == 0 and "VOICE=off" in out.splitlines() and loaded(t) == ORDER, out)
     t, rc, out, _ = case("voice off with the voice driver loaded",
-                         setup=lambda t: (voice_on(t), (t / "etc/omamobile/rango-modem-voice-enable").unlink()))
-    check("switch off: plain cpif even if the voice driver is loaded", rc == 0 and loaded(t) == ORDER, loaded(t))
+                         setup=lambda t: (voice_on(t), (t / f"etc/omamobile/rango-modem-voice-enable.consumed-{BOOT}").rename(
+                             t / "etc/omamobile/rango-modem-voice-enable.consumed-0f1e2d3c-0000-0000-0000-000000000000")))
+    check("consumed in another boot only: plain cpif", rc == 0 and loaded(t) == ORDER, loaded(t))
 
     def voice_without(path):
         return lambda t: (voice_on(t), (t / path).rmdir() if (t / path).is_dir() else (t / path).unlink())
@@ -217,13 +221,13 @@ def main():
         ("voice: modem notifier not loaded", dict(setup=voice_without("sys/module/modem_notifier"))),
         ("voice: tree AoC driver loaded", dict(setup=voice_without("sys/module/snd_soc_lga_aoc/parameters/ap_voice"))),
         ("voice: AoC without ap_voice", dict(setup=lambda t: (voice_on(t), (t / "sys/module/snd_soc_lga_aoc/parameters/ap_voice").write_text("N\n")))),
-        ("voice: switch is a symlink", dict(setup=lambda t: (voice_on(t), (t / "etc/omamobile/rango-modem-voice-enable").unlink(),
-                                                              (t / "etc/omamobile/rango-modem-voice-enable").symlink_to("/dev/null"),
+        ("voice: switch is a symlink", dict(setup=lambda t: (voice_on(t), (t / f"etc/omamobile/rango-modem-voice-enable.consumed-{BOOT}").unlink(),
+                                                              (t / f"etc/omamobile/rango-modem-voice-enable.consumed-{BOOT}").symlink_to("/dev/null"),
                                                               (t / "sys/module/modem_notifier").rmdir()))),
     ]:
         t, rc, out, _ = case(label, **kwargs)
         if label == "voice: switch is a symlink":
-            check("a symlinked switch counts as off", rc == 0 and "VOICE=off" in out.splitlines() and loaded(t) == ORDER, out)
+            check("a symlinked consumed switch counts as off", rc == 0 and "VOICE=off" in out.splitlines() and loaded(t) == ORDER, out)
         else:
             refused(label, out, rc, t)
 

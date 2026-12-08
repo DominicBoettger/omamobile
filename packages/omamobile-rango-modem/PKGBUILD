@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-modem
 pkgver=0.2.0
-pkgrel=2
+pkgrel=3
 pkgdesc='Rango modem drivers, device tree overlays and call-audio drivers for omamobile-modem.service (d120 kernel)'
 arch=(aarch64)
 url='https://github.com/freesilicon/omamobile'
