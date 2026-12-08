@@ -14,6 +14,13 @@ hl.unbind("switch:on:Apple SMC power/lid events")
 hl.unbind("switch:off:Apple SMC power/lid events")
 
 local active_panel = nil
+-- The signed PowerVR session pins this private ICD. Only that session
+-- gets explicit 120 Hz modes for the two panels managed here.
+local native_120 = os.getenv("OMAMOBILE_RANGO_NATIVE_120") ~= "0" and
+  os.getenv("RANGO_PVR_CACHED_UPLOAD_ICD") ==
+    "/usr/lib/omamobile/rango-powervr-session/lib/libvulkan_powervr_mesa.so"
+local cover_mode = native_120 and "1080x2364@120" or "preferred"
+local inner_mode = native_120 and "2152x2076@120" or "preferred"
 
 local function activate_cover()
   if active_panel == "cover" then
@@ -22,7 +29,7 @@ local function activate_cover()
   active_panel = "cover"
   -- Strictly non-overlapping: disable old panel first so dc9x00 active_mask resets cleanly.
   hl.monitor({ output = "DSI-2", disabled = true })
-  hl.monitor({ output = "DSI-1", mode = "preferred", position = "0x0", scale = 2.4, disabled = false })
+  hl.monitor({ output = "DSI-1", mode = cover_mode, position = "0x0", scale = 2.4, disabled = false })
   hl.device({ name = "stmicroelectronics-fst2-touchscreen", output = "DSI-2", transform = 0, enabled = false })
   hl.device({ name = "synaptics-touchcomm-touchscreen", output = "DSI-1", transform = 0, enabled = true })
 end
@@ -35,7 +42,7 @@ local function activate_inner()
   active_panel = "inner"
   -- Strictly non-overlapping: disable old panel first so dc9x00 active_mask resets cleanly.
   hl.monitor({ output = "DSI-1", disabled = true })
-  hl.monitor({ output = "DSI-2", mode = "preferred", position = "0x0", scale = 2, transform = 3, disabled = false })
+  hl.monitor({ output = "DSI-2", mode = inner_mode, position = "0x0", scale = 2, transform = 3, disabled = false })
   if switching then
     os.execute("omarchy-brightness-display on >/dev/null 2>&1 &")
   end
