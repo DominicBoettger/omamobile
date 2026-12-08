@@ -1,4 +1,29 @@
 <!-- SPDX-License-Identifier: MIT -->
+# Binaries of the 0.1.0-4.3 test payload (goal 2, depth/stencil diagnosis)
+
+0.1.0-4.3 is a diagnostic test build, not a release: the 0.1.0-4 payload
+below with one change, the Vulkan ICD. Its `profile-input.tar.gz` (sha256
+`58922fe18d20fb1cba9c02b168b7871f3cc1d5a0feacf3d5219ba8db606925f1`) comes from 3.12's input through
+rango-integration `ops/gpu/session-pkg/make-variant.py` (`--icd`,
+`--powervr-note` eb0f12a6), the same as 0.1.0-4's.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `77667404b8a97c53f5b5e30357380a930f88ab57132ae5aade5455bdb74f1b18` | DominicBoettger/mesa `rango-wip/pvr-zls-diag` 43fd2564 = `rango-wip/pvr-frag-diag-rel` 43ba7685 (0.1.0-4.2's ICD source) + one rango-diag commit |
+
+The ICD is built with the recipe below. Like 0.1.0-4.2's, it logs
+fragment jobs to `/run/rango-diag/frag-<pid>.log` only when
+`/run/rango-diag/frag` exists when a Vulkan process starts. Each logged
+job also carries its depth/stencil state (ISP_ZLSCTL decoded, the ZLS
+words, load/store bases and strides, the attached depth and stencil
+images and layouts, the render area, the fragment firmware stream), and
+jobs that store depth or stencil are logged past the first 200 jobs.
+`RANGO_DIAG_NO_ZLS_STORE` (z, s or zs) in a process's environment, or
+the file `/run/rango-diag/no-zls-store`, clears that process's depth
+and/or stencil store enables: a diagnostic switch only, never for a
+release. It sorts above 0.1.0-4 and below a release 0.1.0-5. Its hub run
+(20261208-gpu-goal2-zls-1) reinstalls 0.1.0-4 at the end.
+
 # Binaries of the 0.1.0-4 payload
 
 Release 0.1.0-4 is the tested 0.1.0-3.12 payload (described below) with a
