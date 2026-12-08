@@ -1,3 +1,25 @@
+# Binaries of the 0.1.0-4.4 test payload (goal 2, depth/stencil fix)
+
+0.1.0-4.4 is a test build, not a release: the 0.1.0-4 payload with one
+change, the Vulkan ICD. Its `profile-input.tar.gz` (sha256
+`75266243da91b02579874036b7b3581bd31898e7dce5791d38717e984447a433`) comes from 3.12's input through
+rango-integration `ops/gpu/session-pkg/make-variant.py` (`--icd`,
+`--powervr-note` eb0f12a6), the same as 0.1.0-4's.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `a7312175d9891a80e3a1dc44c66e514df72883de6931ab4c346d5a6e0e394db1` | DominicBoettger/mesa `rango-wip/pvr-zls-fix-diag` 9ef91876 = `rango-wip/pvr-zls-fix` 830d2041 (the R-041 tip f802c16c, the corrected ISP_ZLSCTL load/store bit positions 7bf19fea, both aspects of a shared D24S8 stored together 830d2041) + the four rango-diag commits of 0.1.0-4.3's ICD, their bit names corrected |
+
+The ICD is built with the recipe below. The fix is the goal-2 candidate:
+the fields named bit 9 a depth store and bit 13 a stencil store, while
+CP4A uses bits 9/13 for depth load/store and 8/12 for stencil load/store,
+so GL passes through Zink stored depth without stencil and the GPU wrote
+outside the image. The fragment-job log and the store switch work as in
+0.1.0-4.3 (off unless switched on under /run/rango-diag or by the
+process's environment). It sorts above 0.1.0-4.3 and below a release
+0.1.0-5. Its hub run (20261208-gpu-goal2-fix-1) reinstalls 0.1.0-4 at the
+end.
+
 <!-- SPDX-License-Identifier: MIT -->
 # Binaries of the 0.1.0-4.3 test payload (goal 2, depth/stencil diagnosis)
 
