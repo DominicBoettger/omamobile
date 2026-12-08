@@ -1,4 +1,23 @@
 <!-- SPDX-License-Identifier: MIT -->
+# Binaries of the 0.1.0-4.1 test payload (R-041)
+
+0.1.0-4.1 is a test build, not a release: the 0.1.0-4 payload below with
+one change, the Vulkan ICD. Its `profile-input.tar.gz` (sha256
+`7b1b9e4e7c4530dde377cb0cbdd659e4db5806c5be89c87fcc09a9eb9b109655`) comes from 3.12's input through
+rango-integration `ops/gpu/session-pkg/make-variant.py` (`--icd`,
+`--powervr-note` eb0f12a6), the same as 0.1.0-4's. The same command with
+the 0.1.0-4 ICD gives 0.1.0-4's input `2b7d80d4…` byte for byte.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `db7d3a82196e14e85dc75f4261c6ab11c76d3f2076c7d4fad8e705c8520b5c2e` | DominicBoettger/mesa `rango-wip/pvr-sampler-lod` f1c29537 = `rango/pvr-d120-icd-2` f802c16c + "pvr/volcanic: pack the sampler's LOD clamp and bias" |
+
+The ICD is built with the recipe below. The commit packs `minlod`,
+`maxlod` and `dadjust` of Volcanic samplers, which the release ICD left
+at 0. That left every lookup clamped to the view's base level. It sorts
+above 0.1.0-4 and below a release 0.1.0-5. Its hub run
+(20261208-gpu-r041-sampler-1) reinstalls 0.1.0-4 at the end.
+
 # Binaries of the 0.1.0-4 payload
 
 Release 0.1.0-4 is the tested 0.1.0-3.12 payload (described below) with a
