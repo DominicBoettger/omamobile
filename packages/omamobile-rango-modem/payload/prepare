@@ -1,0 +1,259 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Load the Rango modem drivers and device tree overlays, once per boot.
+
+ExecStartPre of omamobile-modem.service (drop-in 60-rango-modem-prepare.conf).
+It leaves CPIF bound and OFFLINE and the modem's PCIe root complex bound, so
+that omamobile-modem-start finds every driver it would load already loaded
+(its modprobe calls are no-ops) and goes on with the profile's check and
+start. The CP is not powered here.
+
+The order and the gates are those of the tested diagnostic run
+20261208-modem-prst-1 (ONLINE_60S), without its trace options:
+  s5910, cp-pmic, spmi-bitbang, the SPMI overlay;
+  shm_ipc, the CP memory overlay, pcie-gs201-cp allow_hw=1, cpif,
+  the CPIF interface overlay;
+  the PCIe provider overlay.
+The five modules of this package stay in /usr/lib/omamobile/rango-modem/
+modules (outside the kernel's module tree, no depmod) and are inserted with
+insmod; the other five come from the installed d120 module tree. Every
+module is checked by sha256 and vermagic first.
+
+One attempt per boot: a second start of the unit in the same boot is
+refused; reboot instead. Nothing is retried, unloaded or unbound. Each
+insmod is bounded: the hardware watchdog is fed while it runs and left
+armed if it stalls for 10 s, so a hang resets the phone.
+"""
+
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+T = os.environ.get("OMAMOBILE_RANGO_MODEM_TEST_ROOT", "")
+
+
+def p(path):
+    return Path(T + str(path))
+
+
+RELEASE = "7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120"
+VERMAGIC = f"{RELEASE} SMP preempt mod_unload aarch64"
+KERNEL_NOTES = "912db8b126bfd0fa7446f7a3579d6827712cdf6606bc4ad879b76afc690ba048"
+OWN_DIR = Path("/usr/lib/omamobile/rango-modem/modules")
+OWN = {  # linux-omamobile rango-wip/modem-curated 1765997cd, stripped
+    "cpif": "aaa6c9f0ec80d3b3d7a675cb308e51f873fe34ea5952fa1c9151c4beb074246c",
+    "rango-spmi-overlay": "a10b215b8e8d2a1096105c856cd2153ff1f6369262354b4f515de8f9ca4d3057",
+    "rango-cpif-memory": "beffe1946310f89ba94658d73462e5f2300fc2556f2471eebad2b189e09cedac",
+    "rango-cpif-interface": "74510e056d674e3b6d2d8be308af1fd10b1f6c86a8ab4f53b4b84a3879338b36",
+    "rango-pcie-provider": "3ac76e0516ac96af3e32dd00060ae05bb77f7626fc20c62d31a55b9c411d9895",
+}
+TREE = Path("/usr/lib/modules") / RELEASE / "kernel"
+BASE = {  # the installed d120 module bundle 24b690d3
+    "s5910": (TREE / "drivers/soc/google/s5910.ko",
+              "c44462a395807ebdc0c917a5f4a053eead251bde86d5dd963e8c66ddead69b08"),
+    "cp-pmic": (TREE / "drivers/soc/google/cp-pmic.ko",
+                "f67701d1d91fc3c407d2ac6e6a00c6aae79f385968619b0b53957e777761602b"),
+    "spmi-bitbang": (TREE / "drivers/spmi/spmi-bitbang.ko",
+                     "8dd798469a783974d084efa1ad03c519042e90c50eff018ff5217a17df856c75"),
+    "shm_ipc": (TREE / "drivers/soc/google/cpif/shm_ipc.ko",
+                "4e7cfe719f8477fdb5cb12bfae5fad0d9895183780c6b4a9e1b424d43f1e5839"),
+    "pcie-gs201-cp": (TREE / "drivers/pci/controller/dwc/pcie-gs201-cp.ko",
+                      "ef0e8d151240c2d63bdafc75cfae5543a55eba3765d512756f5f04cbce863d1e"),
+}
+UNIT = "omamobile-modem.service"
+RUN = Path("/run/omamobile-rango-modem")
+BLOCK = Path("/run/modprobe.d/91-rango-modem-prepare.conf")
+DT = Path("/sys/firmware/devicetree/base")
+CP = Path("/sys/bus/platform/devices/cpif")
+PCIE = DT / "soc/pcie@c500000"
+LOADED = ("cpif", "pcie_gs201_cp", "shm_ipc", "s5910", "cp_pmic", "spmi_bitbang")
+
+
+class Stop(Exception):
+    pass
+
+
+def say(*words):
+    print(*words, flush=True)
+
+
+def read(path):
+    return p(path).read_bytes().decode().strip().rstrip("\0")
+
+
+def expect(path, value):
+    got = read(path)
+    if got != value:
+        raise Stop(f"{path}: {got!r} != {value!r}")
+
+
+def expect_driver(path, driver):
+    link = p(Path(path) / "driver")
+    if not link.is_symlink() or Path(os.readlink(link)).name != driver:
+        raise Stop(f"{path} not bound to {driver}")
+
+
+def sha256(path):
+    with open(p(path), "rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def run(*args):
+    return subprocess.run(args, capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+
+def check_module(path, digest):
+    if sha256(path) != digest:
+        raise Stop(f"unexpected bytes: {path}")
+    magic = run("modinfo", "-F", "vermagic", str(p(path))).stdout.strip()
+    if magic != VERMAGIC:
+        raise Stop(f"unexpected vermagic for {path}: {magic!r}")
+
+
+def gates(boot):
+    if os.uname().release != RELEASE and not T:
+        raise Stop("not the d120 kernel release")
+    if sha256("/sys/kernel/notes") != KERNEL_NOTES:
+        raise Stop("kernel notes are not 912db8b1")
+    if read("/proc/1/comm") != "systemd":
+        raise Stop("PID 1 is not systemd")
+    if 'androidboot.slot_suffix = "_b"' not in read("/proc/bootconfig").splitlines():
+        raise Stop("not slot B")
+    if read("/var/lib/omamobile/root-boot-ready") != boot:
+        raise Stop("root-boot-ready does not hold this boot")
+    if os.path.lexists(p("/var/lib/omamobile/root-boot-pending")):
+        raise Stop("root-boot-pending present")
+    # The unit's own bring-up latch: omamobile-modem-start refuses it, so do
+    # not load anything for a start that cannot go on (look, then --retry).
+    for item in ("/var/lib/omamobile/modem-bringup-started", "/etc/omamobile/modem-hold",
+                 "/etc/omamobile/modem-nv-overlay-enable", "/run/omamobile-modem/profile-started",
+                 "/run/rango-gpu-prep"):
+        if os.path.lexists(p(item)):
+            raise Stop(f"{item} present")
+    invocation = os.environ.get("INVOCATION_ID", "")
+    show = dict(line.split("=", 1) for line in run(
+        "systemctl", "show", "-p", "InvocationID", "-p", "ActiveState", UNIT).stdout.splitlines()
+        if "=" in line)
+    if not invocation or show.get("InvocationID") != invocation or show.get("ActiveState") != "activating":
+        raise Stop(f"not running as the start of {UNIT}")
+    for unit in (UNIT, "omamobile-modem-boot.target"):
+        enabled = run("systemctl", "is-enabled", unit).stdout.strip()
+        if enabled not in ("disabled", "static", "indirect"):
+            raise Stop(f"{unit} is {enabled}")
+    for name in ("rfsd", "cbd"):
+        if run("pgrep", "-x", name).returncode != 1:
+            raise Stop(f"{name} is running")
+    expect(DT / "__symbols__/s5910_bb", "/spmi-bitbang")
+    expect(DT / "__symbols__/pcie0", "/soc/pcie@c500000")
+    for node in ("spmi-bitbang", "cpif", "cp-shmem"):
+        expect(DT / node / "status", "disabled")
+    expect(PCIE / "status", "disabled")
+    for name in LOADED:
+        if os.path.lexists(p(Path("/sys/module") / name)):
+            raise Stop(f"module {name} already loaded")
+    for name in ("umts_boot0", "umts_rfs0"):
+        if os.path.lexists(p(Path("/dev") / name)):
+            raise Stop(f"/dev/{name} already present")
+    for name, digest in OWN.items():
+        check_module(OWN_DIR / f"{name}.ko", digest)
+    for path, digest in BASE.values():
+        check_module(path, digest)
+
+
+def load():
+    fd = os.open(p("/dev/watchdog0"), os.O_WRONLY | os.O_CLOEXEC)
+    armed = True
+    try:
+        def insert(path, *args):
+            nonlocal armed
+            say("LOAD", Path(path).name, *args)
+            job = subprocess.Popen(["insmod", str(p(path)), *args], stdin=subprocess.DEVNULL)
+            end = time.monotonic() + 10
+            while job.poll() is None:
+                if time.monotonic() >= end:
+                    say("LOAD_STALL leaving the watchdog armed")
+                    os.close(fd)
+                    armed = False
+                    raise Stop("insmod stalled")
+                os.write(fd, b"K")
+                time.sleep(0.25)
+            if job.returncode:
+                raise Stop(f"insmod {Path(path).name} exit {job.returncode}")
+            os.write(fd, b"K")
+
+        # The installed tree's cpif.ko must never load: block it by name
+        # and alias for this boot. omamobile-modem-start's `modprobe cpif`
+        # then finds this package's cpif loaded and does nothing.
+        p(BLOCK.parent).mkdir(mode=0o755, exist_ok=True)
+        with p(BLOCK).open("x") as f:
+            f.write("blacklist cpif\ninstall cpif /usr/bin/false\n")
+
+        for name in ("s5910", "cp-pmic", "spmi-bitbang"):
+            insert(BASE[name][0])
+        insert(OWN_DIR / "rango-spmi-overlay.ko")
+        expect_driver("/sys/bus/platform/devices/spmi-bitbang", "spmi-bitbang")
+        pmic = [d for d in p("/sys/bus/spmi/devices").glob("*-00")
+                if (d / "driver").is_symlink() and Path(os.readlink(d / "driver")).name == "cp-pmic-spmi"]
+        if len(pmic) != 1:
+            raise Stop("expected one bound CP PMIC")
+        expect_driver(Path("/sys/bus/spmi/devices") / pmic[0].name.replace("-00", "-05"), "s5910-spmi")
+        expect(PCIE / "status", "disabled")
+        say("SPMI=PASS")
+
+        insert(BASE["shm_ipc"][0])
+        insert(OWN_DIR / "rango-cpif-memory.ko")
+        expect_driver("/sys/bus/platform/devices/cp-shmem", "cp_shmem")
+        expect(DT / "cpif/status", "disabled")
+        insert(BASE["pcie-gs201-cp"][0], "allow_hw=1")
+        expect("/sys/module/pcie_gs201_cp/parameters/allow_hw", "Y")
+        insert(OWN_DIR / "cpif.ko")
+        insert(OWN_DIR / "rango-cpif-interface.ko")
+        expect_driver(CP, "cp_interface")
+        expect(CP / "modem_state", "OFFLINE")
+        expect(PCIE / "status", "disabled")
+        for name in ("umts_boot0", "umts_rfs0"):
+            if not p(Path("/dev") / name).exists():
+                raise Stop(f"/dev/{name} missing")
+        say("CPIF=OFFLINE")
+
+        insert(OWN_DIR / "rango-pcie-provider.ko")
+        expect(PCIE / "status", "okay")
+        expect_driver("/sys/bus/platform/devices/c500000.pcie", "google-lga-pcie")
+        expect(CP / "modem_state", "OFFLINE")
+        for name in ("rfsd", "cbd"):
+            if run("pgrep", "-x", name).returncode != 1:
+                raise Stop(f"{name} is running")
+        say("PROVIDER=PASS CPIF=OFFLINE")
+    finally:
+        if armed:
+            os.write(fd, b"V")
+            os.close(fd)
+
+
+def main():
+    boot = read("/proc/sys/kernel/random/boot_id")
+    try:
+        p(RUN).mkdir(mode=0o700, parents=False)
+    except FileExistsError:
+        say("RESULT=FAIL already attempted in this boot: reboot before the next start")
+        return 1
+    except OSError as error:
+        say(f"RESULT=FAIL {error}")
+        return 1
+    (p(RUN) / "attempt").write_text(boot + "\n")
+    try:
+        gates(boot)
+        say("GATES=PASS")
+        load()
+    except (Stop, OSError, subprocess.SubprocessError, ValueError) as error:
+        say(f"RESULT=FAIL {error}")
+        return 1
+    say("RESULT=PASS prepared")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
