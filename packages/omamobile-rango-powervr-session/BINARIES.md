@@ -33,3 +33,19 @@ Profile input `c84460ce4f6e3dc94c2834f9fae3afdecb9c541e67c93ba99f3cb63125ef3482`
 with rango-integration `ops/gpu/session-pkg/make-variant.py`; package
 `bd29bf00d5af40ebb1a0fdaa618574627ea760f623acea148c067a65ef1b7ae5` (SOURCE_DATE_EPOCH 1796694723, `.pkg.tar.zst`).
 3.12 stays the tested release; the measurement run reinstalls it.
+
+## Test build 0.1.0-3.21 (oma-gpu, not a release)
+
+As 3.20 (loaded powervr note pinned to `aabebe8d…`, the gpu-prep 0.1.0-2.6
+module), and the ICD `lib/libvulkan_powervr_mesa.so`
+`472ed6c6c9b80ea133ee1fae27703e034fc1abe50b51d3dbfb3955e4b46467d8` built from DominicBoettger/mesa
+`rango-wip/pvr-reset-test` 3d1b80a1: the tested chain da2f752a plus the
+ICD half of the GPU-reset fix (abb9151b refused submit -> lost device,
+661cd194 signal the refused submit's points) and the fragment-job
+diagnostic (60681e0c, 3d1b80a1; off unless `RANGO_DIAG_FRAG=1` or
+`/run/rango-diag/frag` exists). Built like the tested ICD (ALARM image
+c63e3593 with meson 1.12.1, gcc 16.1.1, llvm 23.1.5, libdisplay-info,
+libunwind, lua; release, prefix /opt/pvr-volcanic, path
+/out/d120-pvr-submit-timing); the same recipe rebuilds da2f752a to
+`407b6f54…` byte for byte. Profile input `fcb7fd59fe7b8c58099cfa19aed0f3d42131a3895382f9d59715ac55ca10d1f1`; package
+`64038e5afd8579ef595af690ec029143ec6bc92aa741664b057851edf94262c1` (SOURCE_DATE_EPOCH 1796694723, `.pkg.tar.zst`).
