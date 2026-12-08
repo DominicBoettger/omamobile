@@ -21,3 +21,10 @@ The package archive was `omamobile-rango-powervr-session-0.1.0-3.12-aarch64.pkg.
 (sha256 `00a9712d890deb7cbbdc0c5f13fffa1c5cd00c5f625633a9147287f0d97f5600`).
 `test-profile.py` replays the scripts against a fake root and needs the
 three binaries in `payload/`.
+
+## Test build 0.1.0-3.24 (oma-gpu, not a release)
+
+As 3.12 (same ICD 407b6f54), with the loaded powervr note pinned to
+`eb0f12a69515635a810f6e4fac48bcb5dad667d4ee93708942a91df7574420e6`, the gpu-prep 0.1.0-2.7 module (guilty reset ->
+-EIO on the firmware timeline). Profile input `225a2f24890f6ad93187bfc325c7a041f75d79fcf415eaaed77f181335fdd49f`; package
+`81292685156de3cefac9c0633376ce56644e24d8ab5b3f39eee4ef019cacb9e7` (SOURCE_DATE_EPOCH 1796694723, `.pkg.tar.zst`).
