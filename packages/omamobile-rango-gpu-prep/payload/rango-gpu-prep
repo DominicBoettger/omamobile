@@ -28,11 +28,11 @@ FIRMWARE_SHA = "88956458b160f944853b5c5190d4ff9099bf39833674e3c36af36e42caef65bd
 FIRMWARE_LIMIT = 16 * 1024 * 1024
 MODULES = {
     "clk-lga-gpu-pf-state": "cecbddc7534be75a4de7891aa3df9f54bcd31a89f6e25a1c12a685857f1ada95",
-    "powervr": "0891ed122733a97e324f42b110967fca4800009292391cdadbb300373b80850b",
+    "powervr": "e8016602544b521e47829a026eddaa21744326bb507fceee7aaf07ffd0272973",
 }
 LOADED_NOTES = {
     "clk_lga_gpu_pf_state": "e73be33e271a4af9acff1890a18fcf566435fd9fbff89934a2dcb5de6979830a",
-    "powervr": "bc1491354e4c7ccede6a1f7d14a4289f2cc2ff751ce57e8d2144f0bc46b1df78",
+    "powervr": "aabebe8d30cecd91eda8482a4191044cade8dd1830f84b024197569f68ebc64a",
 }
 DEPENDENCY_NOTES = {
     "gpu_sched": "10d6e22e873419cef395571fd208b3382debbd7fad2190855eadb71ba584c5de",

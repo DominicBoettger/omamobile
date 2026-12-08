@@ -38,11 +38,16 @@ After the first attempt of a boot, a failure is final for that boot. The
 tool neither retries nor unloads anything; reboot instead. Repeating a
 successful prepare only verifies.
 
-Building: the modules come from the linux-omamobile tag
-rango-tested/gpu-d120-modules, built as external modules against the d120
-kernel build tree with Android clang-r596125:
+Building (0.1.0-2.6, test build): clk-lga-gpu-pf-state.ko comes from the
+linux-omamobile tag rango-tested/gpu-d120-modules, powervr.ko from
+rango-wip/gpu-reset-fault 82cb43995 (that tag plus one commit: a guilty
+firmware context reset fails the context's pending jobs at once). Both are
+built as external modules against the d120 kernel build tree with Android
+clang-r596125, the way work/rango-d120-gpu-timing/build-modules does; the
+module embeds its source path, so the source is mounted at the path of the
+original stage (with that, the tag rebuilds to 0891ed12 bit for bit):
 - clk-lga-gpu-pf-state.ko, sha256 cecbddc7534be75a4de7891aa3df9f54bcd31a89f6e25a1c12a685857f1ada95;
-- powervr.ko, sha256 0891ed122733a97e324f42b110967fca4800009292391cdadbb300373b80850b.
+- powervr.ko, sha256 e8016602544b521e47829a026eddaa21744326bb507fceee7aaf07ffd0272973.
 Put them in prebuilt/modules/ next to the PKGBUILD; prepare() checks both
 digests.
 
