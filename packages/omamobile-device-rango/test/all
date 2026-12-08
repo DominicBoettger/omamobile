@@ -721,4 +721,8 @@ assert_absent '^OMAMOBILE_SSH_HOST=' "$out"
 grep -qx 'OMAMOBILE_POWER_KEY_ANDROID=1' <<< "$out"
 grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' <<< "$out"
 
+if command -v lua >/dev/null; then
+  (cd "$pkg_dir" && lua test/native-panel-mode.lua)
+fi
+
 echo "ok - omamobile-device-rango laguna-hyprland-session, chromium wrapper, and bluetooth coex/addr"
