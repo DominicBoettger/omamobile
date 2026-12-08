@@ -5,6 +5,12 @@ set -euo pipefail
 pkg_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 script=$pkg_dir/bin/laguna-hyprland-session
 chromium_wrap=$pkg_dir/bin/chromium
+fail() { echo "not ok - $*" >&2; exit 1; }
+
+grep -qx 'provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)' "$pkg_dir/PKGBUILD" \
+  || { echo "not ok - rango package provides the modem and SIT policy capabilities" >&2; exit 1; }
+! rg -q 'systemctl (enable|start).*omamobile-(modem|sit)' "$pkg_dir/install" \
+  || { echo "not ok - Rango must not start/enable the modem or SIT" >&2; exit 1; }
 
 bash -n "$script"
 bash -n "$chromium_wrap"
@@ -597,6 +603,32 @@ grep -q 'ATTR{power/autosuspend_delay_ms}="1000"' "$tmp/stage/usr/lib/udev/rules
 assert_absent 'killall -TERM squeekboard' "$(cat "$tmp/stage/usr/share/omamobile/hypr/rango-monitors.lua")"
 [[ -f "$tmp/stage/usr/share/omamobile/hypr/device.lua" ]]
 [[ -f "$tmp/stage/usr/lib/systemd/system/earwig.service.d/10-rango-tuning.conf" ]]
+sitd_policy=$tmp/stage/usr/lib/systemd/system/omamobile-sitd.service.d/10-device-modem.conf
+[[ -f $sitd_policy ]] || fail "the Rango sitd policy is staged"
+grep -qx 'Requisite=omamobile-modem.service' "$sitd_policy" || fail "sitd refuses unless the modem was started separately"
+grep -qx 'After=omamobile-modem.service' "$sitd_policy" || fail "sitd waits for the attended modem unit"
+! grep -q '^Requires=omamobile-modem.service$' "$sitd_policy" || fail "sitd cannot pull in a one-shot modem start"
+grep -qx 'ExecStartPre=/usr/lib/omamobile-vendor/omamobile-modem-cp wait-online 120' \
+  "$tmp/stage/usr/lib/systemd/system/omamobile-sitd.service.d/20-cp-online.conf" \
+  || fail "sitd waits for CP ONLINE after the modem unit"
+grep -qx 'ConditionPathExists=/dev/umts_ipc0' \
+  "$tmp/stage/usr/lib/systemd/system/omamobile-sit-data.service.d/20-cp-online.conf" \
+  || fail "cellular data fallback is skipped without CP ports"
+defaults=$tmp/stage/usr/lib/omamobile/modem-sit.conf.d/50-rango.conf
+[[ -f $defaults ]] || fail "Rango SIT defaults are staged"
+python3 - "$defaults" <<'PY'
+import configparser,sys
+p=configparser.ConfigParser(interpolation=None); p.read(sys.argv[1])
+assert p.get('audio','card') == 'auto'
+assert p.get('control','follow_screen') == 'no'
+assert not p.has_option('audio','sink') or p.get('audio','sink') == ''
+PY
+for unit in omamobile-sitd.service omamobile-sit-data.service omamobile-modem.service omamobile-modem-boot.target; do
+  [[ ! -e "$tmp/stage/usr/lib/systemd/system/multi-user.target.wants/$unit" ]] \
+    || fail "Rango policy does not enable $unit"
+  [[ ! -e "$tmp/stage/usr/lib/systemd/system/multi-user.target.requires/$unit" ]] \
+    || fail "Rango policy does not require $unit at boot"
+done
 [[ -f "$tmp/stage/usr/lib/environment.d/40-omamobile-power-key.conf" ]]
 grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' "$tmp/stage/usr/lib/environment.d/50-laguna-mesa-cache.conf"
 grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' "$tmp/stage/usr/lib/environment.d/55-rango-monitor-handoff.conf"

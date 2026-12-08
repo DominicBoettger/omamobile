@@ -294,7 +294,13 @@ echo performance > /sys/module/pcie_aspm/parameters/policy 2>/dev/null ||
 # Read-only: the NV partitions read-only and unmounted, the checksums, the
 # board id, CPIF's ports (so it comes after the drivers). A refusal means
 # nothing powered the CP on: the marker goes, the next boot tries again.
-if ! "$LIB/omamobile-vendor-chroot" modem check; then
+# Rango's CPIF OFFLINE setup deliberately leaves its PCIe node disabled. The
+# modem preconditions check used to accept that state, so opt into the Rango
+# root-complex gate here, before the service is notified ready or vendor
+# daemons and cbd can start. The profile repeats the gate immediately before
+# spawning rfsd for a start invoked outside this systemd wrapper.
+if ! OMAMOBILE_MODEM_REQUIRE_RANGO_PCIE=1 \
+     "$LIB/omamobile-vendor-chroot" modem check; then
   rm -f "$MARK"
   sync
   say "the profile's check refused: nothing started, $MARK removed"
@@ -308,4 +314,7 @@ systemd-notify --ready 2>/dev/null || say "systemd-notify failed (not under syst
 # nothing but the unit's stop hook removes it, so a start by hand (--retry
 # in a shell, which AGENTS.md discourages) would leave it for the next boot.
 [[ -n ${INVOCATION_ID:-} ]] || say "not under omamobile-modem.service: no modem-up marker for this start"
-OMAMOBILE_MODEM_MARK=$MARK OMAMOBILE_MODEM_UP_MARK=${INVOCATION_ID:+$UP} exec "$LIB/omamobile-vendor-chroot" modem start
+OMAMOBILE_MODEM_REQUIRE_RANGO_PCIE=1 \
+OMAMOBILE_MODEM_MARK=$MARK \
+OMAMOBILE_MODEM_UP_MARK=${INVOCATION_ID:+$UP} \
+  exec "$LIB/omamobile-vendor-chroot" modem start

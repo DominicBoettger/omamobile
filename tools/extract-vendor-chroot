@@ -197,8 +197,8 @@ Usage: extract-vendor-chroot -p PROFILE [-d DEVICE] [-o OUTDIR] [-w WORKDIR] [-f
            (default: a temp dir in \$TMPDIR)
   -d DEV   cheetah (default), raven (gnss and modem so far), husky
            (gnss so far; device/husky/GNSS-PLAN.md), tegu
-           (gnss-slsi and modem so far) or stallion (modem, modem-svc and
-           gnss-slsi so far)
+           (gnss-slsi and modem so far), stallion (modem, modem-svc and
+           gnss-slsi so far) or rango (modem)
   -f       skip the device checks
 
 Install on the phone (from the omamobile repo), e.g. for gnss:
@@ -238,7 +238,8 @@ case $DEVICE in
   husky) [[ $PROFILE == gnss ]] || die "husky: the gnss profile only so far" ;;
   tegu) [[ $PROFILE == gnss-slsi || $PROFILE == modem ]] || die "tegu: gnss-slsi and modem profiles only so far" ;;
   stallion) [[ $PROFILE == modem || $PROFILE == modem-svc || $PROFILE == gnss-slsi ]] || die "stallion: the modem, modem-svc and gnss-slsi profiles only so far" ;;
-  *) die "unknown device $DEVICE (cheetah, raven, husky, tegu or stallion)" ;;
+  rango) [[ $PROFILE == modem ]] || die "rango: modem profile only" ;;
+  *) die "unknown device $DEVICE (cheetah, raven, husky, tegu, stallion or rango)" ;;
 esac
 profile_lists "$PROFILE"
 [[ -n $OUT ]] || OUT="./out/vendor-chroot-$PROFILE"

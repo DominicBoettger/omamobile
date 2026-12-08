@@ -3,6 +3,9 @@ post_install() {
   echo "omamobile-modem-sit: omamobile-sitd is installed but not enabled. It needs the"
   echo "  modem ONLINE first (omamobile-modem.service, MODEM-PLAN M3.4); then MODEM-PLAN M4."
   echo "  The APN is chosen from the SIM (apn = auto in /etc/omamobile/modem-sit.conf)."
+  echo "  Rango call audio stays opt-in: after the reviewed voice modules are installed,"
+  echo "  select sink = bt or usb in /etc/omamobile/modem-sit.conf for a confirmed external headset."
+  echo "  The internal CS35L43 earpiece/speaker route is not supported by this package."
 }
 post_upgrade() {
   systemctl daemon-reload 2>/dev/null || true
@@ -24,8 +27,10 @@ post_upgrade() {
      && grep -Eq '^[[:space:]]*card[[:space:]]*=[[:space:]]*none[[:space:]]*$' /etc/omamobile/modem-sit.conf 2>/dev/null; then
     echo "omamobile-modem-sit 0.3.30: [audio] card now comes from the device package when"
     echo "  /etc/omamobile/modem-sit.conf leaves it unset. Your edited file keeps its"
-    echo "  \"card = none\" line: on a Pixel 7 Pro, delete that line for call audio through"
-    echo "  the earpiece, then restart the phone. On other phones, leave it."
+    echo "  \"card = none\" line: on a Pixel 7 Pro, delete that line only to enable its"
+    echo "  protected earpiece route. On Rango, set card = auto and sink = bt or usb for"
+    echo "  an external headset after the reviewed voice modules are installed; do not use"
+    echo "  the internal CS35L43 route. Leave audio disabled on other unverified phones."
   fi
 }
 pre_remove() {

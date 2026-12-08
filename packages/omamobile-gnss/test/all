@@ -9,6 +9,30 @@ for f in bin/omamobile-gnss lib/omamobile-vendor-chroot lib/omamobile-gnss-start
          lib/omamobile-gnss-conf install profiles/gnss.conf omamobile-gnss.install; do
   bash -n "$f" || fail "syntax: $f"
 done
+chroot=lib/omamobile-vendor-chroot
+grep -q '^  preflight) preflight ;;$' "$chroot" || fail "vendor-chroot exposes an explicit preflight command"
+preflight_fn=$(sed -n '/^preflight() {$/,/^}$/p' "$chroot")
+[[ -n $preflight_fn && $preflight_fn == *'check'* && $preflight_fn == *'setup'* &&
+   $preflight_fn != *'profile_start'* && $preflight_fn != *'profile_stop'* ]] ||
+  fail "preflight checks and sets up without calling profile daemons or stop"
+out=$(OMAMOBILE_VENDOR_IN_NS=1 PREFLIGHT_SAFE=yes PROFILE=gnss bash -c '
+  check() { echo check; }
+  setup() { echo setup; }
+  say() { echo "omamobile-vendor[$PROFILE]: $*"; }
+  profile_start() { echo BAD_START; }
+  profile_stop() { echo BAD_STOP; }
+  eval "$1"
+  preflight
+' _ "$preflight_fn") || fail "the in-namespace preflight path runs"
+[[ $out == $'check\ncheck\nsetup\nomamobile-vendor[gnss]: preflight passed; no profile processes were started' ]] ||
+  fail "preflight has no profile start/stop side effects (got: $out)"
+grep -q 'data=\$RUN/preflight-data' "$chroot" || fail "preflight keeps chroot /data on /run"
+if OMAMOBILE_VENDOR_IN_NS=1 PREFLIGHT_SAFE=no PROFILE=gnss bash -c '
+  check() { echo BAD_CHECK; }
+  die() { echo "refused: $*"; exit 7; }
+  eval "$1"
+  preflight
+' _ "$preflight_fn" >/dev/null 2>&1; then fail "profiles without a no-write implementation cannot run preflight"; fi
 python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' lib/omamobile-gnss-nmea || fail "python: omamobile-gnss-nmea"
 bash test/install-hook.sh || fail "the upgrade hook and the Location switch"
 # The Pixel 9a's path: gnss-slsi from the start script, its FIFO in the bridge and the units.
