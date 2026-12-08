@@ -33,9 +33,23 @@ the modules from linux-omamobile rango-wip/modem-curated against the d120
 build tree with Android clang-r596125 (reproducible); copy work/modules/*.ko
 to prebuilt/modules/ next to the PKGBUILD; prepare() checks the digests.
 
-Tests: python3 -B test-prepare.py (mocked kernel and hardware).
+Call audio (0.2.0): cpif.ko carries the modem notifier interface, and the
+package adds modem_notifier.ko and the call-audio AoC driver
+snd-soc-lga-aoc.ko (ap_voice parameter). /usr/lib/modprobe.d/
+60-rango-modem-voice.conf makes load-aoc the install command for
+snd_soc_lga_aoc, so the boot load (modules-load.d of the device package)
+and the platform alias both go through it: it checks the d120 kernel and
+both modules' sha256, loads the sound core from the tree, then
+modem_notifier.ko and snd-soc-lga-aoc.ko ap_voice=1 from this package. On
+any failed check or load it loads the installed tree's driver instead, as
+without this package, and prepare refuses the modem start in that boot (it
+requires modem_notifier and ap_voice=Y). The installed module tree is not
+changed. While 0.2.0 is installed every boot binds the call-audio driver;
+the way back is the signed 0.1.0-1 package (or removal) and a reboot.
 
-Call audio (not in this package yet): build-voice.sh <linux clone> 1765997cd
-85c51ae33 <new work dir> builds the three-module call-audio set (cpif.ko
-with the modem notifier interface, modem_notifier.ko, snd-soc-lga-aoc.ko)
-from the curated CPIF and the reviewed audio sources, reproducibly.
+build-voice.sh <linux clone> 1765997cd 85c51ae33 <new work dir> builds
+cpif.ko, modem_notifier.ko and snd-soc-lga-aoc.ko from the curated CPIF and
+the reviewed audio sources, reproducibly; the four overlays come from
+build-modules.sh as before.
+
+Tests: python3 -B test-prepare.py; bash test-load-aoc.sh.

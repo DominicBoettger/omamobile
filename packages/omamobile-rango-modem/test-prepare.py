@@ -33,7 +33,7 @@ BASE_PATHS = {
     "shm_ipc": "drivers/soc/google/cpif/shm_ipc.ko",
     "pcie-gs201-cp": "drivers/pci/controller/dwc/pcie-gs201-cp.ko",
 }
-OWN = ["cpif", "rango-spmi-overlay", "rango-cpif-memory", "rango-cpif-interface", "rango-pcie-provider"]
+OWN = ["cpif", "modem_notifier", "snd-soc-lga-aoc", "rango-spmi-overlay", "rango-cpif-memory", "rango-cpif-interface", "rango-pcie-provider"]
 
 FAKE_INSMOD = r'''#!/usr/bin/python3
 import os, sys, time
@@ -120,7 +120,8 @@ def make_root(tmp):
         w(dt + node + "/status", b"disabled\0")
     w("dev/watchdog0", b"")
     (t / "run").mkdir()
-    (t / "sys/module").mkdir(parents=True)
+    (t / "sys/module/modem_notifier").mkdir(parents=True)
+    w("sys/module/snd_soc_lga_aoc/parameters/ap_voice", b"Y\n")
     pins = {"notes": sha(b"notes"), "own": {}, "base": {}}
     for name in OWN:
         data = f"own {name}".encode()
@@ -207,6 +208,10 @@ def main():
         ("boot not confirmed", dict(setup=lambda t: (t / "var/lib/omamobile/root-boot-ready").write_text("other\n"))),
         ("boot pending", dict(setup=lambda t: (t / "var/lib/omamobile/root-boot-pending").write_text(BOOT))),
         ("slot A", dict(setup=lambda t: (t / "proc/bootconfig").write_text('androidboot.slot_suffix = "_a"\n'))),
+        ("modem notifier not loaded", dict(setup=lambda t: (t / "sys/module/modem_notifier").rmdir())),
+        ("tree AoC driver loaded", dict(setup=lambda t: (t / "sys/module/snd_soc_lga_aoc/parameters/ap_voice").unlink())),
+        ("AoC loaded without ap_voice", dict(setup=lambda t: (t / "sys/module/snd_soc_lga_aoc/parameters/ap_voice").write_text("N\n"))),
+        ("wrong AoC module bytes", dict(pins_change=lambda p: p["own"].update({"snd-soc-lga-aoc": "0" * 64}))),
         ("cpif already loaded", dict(setup=lambda t: (t / "sys/module/cpif").mkdir())),
         ("PCIe already enabled", dict(setup=lambda t: (t / "sys/firmware/devicetree/base/soc/pcie@c500000/status").write_bytes(b"okay\0"))),
     ]:

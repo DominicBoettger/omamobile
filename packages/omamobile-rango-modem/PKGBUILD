@@ -1,24 +1,28 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-modem
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc='Rango modem drivers and device tree overlays for omamobile-modem.service (d120 kernel)'
+pkgdesc='Rango modem drivers, device tree overlays and call-audio drivers for omamobile-modem.service (d120 kernel)'
 arch=(aarch64)
 url='https://github.com/freesilicon/omamobile'
 license=(MIT GPL-2.0-only)
-depends=(bash python kmod systemd 'omamobile-modem>=0.1.28')
+depends=(bash python kmod systemd util-linux 'omamobile-modem>=0.1.28')
 options=(!strip !debug)
 
-_modules=(cpif rango-spmi-overlay rango-cpif-memory rango-cpif-interface rango-pcie-provider)
+_modules=(cpif modem_notifier snd-soc-lga-aoc rango-spmi-overlay rango-cpif-memory rango-cpif-interface rango-pcie-provider)
 
-# The five modules are built from linux-omamobile rango-wip/modem-curated
-# 1765997cd with build-modules.sh (see README.txt) and are not committed:
-# put them in prebuilt/modules/. They must match these digests, which
-# prepare pins as well.
+# The modules are built from linux-omamobile rango-wip/modem-curated
+# 1765997cd, the four overlays with build-modules.sh and cpif.ko,
+# modem_notifier.ko and snd-soc-lga-aoc.ko with build-voice.sh (audio
+# sources 85c51ae33; see README.txt), and are not committed: put them in
+# prebuilt/modules/. They must match these digests, which prepare and
+# load-aoc pin as well.
 prepare() {
     cd "$startdir/prebuilt/modules"
     sha256sum -c - <<'SUMS'
-aaa6c9f0ec80d3b3d7a675cb308e51f873fe34ea5952fa1c9151c4beb074246c  cpif.ko
+3edaa42c0feb4f06019e3c780c54c9f5edfec476d80683ab6fc94f50c55d5af6  cpif.ko
+3eed780875a6ff92cb9afb70973a4443f1063ea2081761f3534f9720379030f8  modem_notifier.ko
+e892dfde2f1dfc002a0c916e8c7e63103e061095219b7f2ce5324ea09dbea585  snd-soc-lga-aoc.ko
 a10b215b8e8d2a1096105c856cd2153ff1f6369262354b4f515de8f9ca4d3057  rango-spmi-overlay.ko
 beffe1946310f89ba94658d73462e5f2300fc2556f2471eebad2b189e09cedac  rango-cpif-memory.ko
 74510e056d674e3b6d2d8be308af1fd10b1f6c86a8ab4f53b4b84a3879338b36  rango-cpif-interface.ko
@@ -28,6 +32,8 @@ SUMS
 
 package() {
     install -Dm755 "$startdir/payload/prepare" "$pkgdir/usr/lib/omamobile/rango-modem/prepare"
+    install -Dm755 "$startdir/payload/load-aoc" "$pkgdir/usr/lib/omamobile/rango-modem/load-aoc"
+    install -Dm644 "$startdir/payload/60-rango-modem-voice.conf" "$pkgdir/usr/lib/modprobe.d/60-rango-modem-voice.conf"
     local name
     for name in "${_modules[@]}"; do
         install -Dm644 "$startdir/prebuilt/modules/$name.ko" "$pkgdir/usr/lib/omamobile/rango-modem/modules/$name.ko"
