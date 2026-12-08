@@ -294,6 +294,13 @@ say "MANIFEST"
 } > /out/MANIFEST
 install -Dm644 /out/MANIFEST "$T/usr/share/omamobile/rootfs/MANIFEST"
 
+say "No private firmware in the image"
+# The PowerVR firmware is kept privately on a phone
+# (/var/lib/omamobile-vendor/gpu, rango-gpu-boot-prepare); it never ships.
+[[ ! -e $T/var/lib/omamobile-vendor/gpu ]] || die "the image holds /var/lib/omamobile-vendor/gpu"
+fw=$(find "$T" -xdev \( -name 'rgx.fw*' -o -name '*.fw.signed' \) -print -quit)
+[[ -z $fw ]] || die "the image holds a PowerVR firmware file: ${fw#"$T"}"
+
 say "ext4 image"
 used=$(du -sx --block-size=1M "$T" | cut -f1)
 size=$(( (used * 12 / 10 + 768 + 63) / 64 * 64 ))
