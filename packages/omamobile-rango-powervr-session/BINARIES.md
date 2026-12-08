@@ -21,3 +21,19 @@ The package archive was `omamobile-rango-powervr-session-0.1.0-3.12-aarch64.pkg.
 (sha256 `00a9712d890deb7cbbdc0c5f13fffa1c5cd00c5f625633a9147287f0d97f5600`).
 `test-profile.py` replays the scripts against a fake root and needs the
 three binaries in `payload/`.
+
+## Test build 0.1.0-3.27 (oma-gpu, not a release)
+
+As 3.12, with the loaded powervr note pinned to
+`eb0f12a69515635a810f6e4fac48bcb5dad667d4ee93708942a91df7574420e6` (the gpu-prep 0.1.0-2.7 module) and the ICD of test
+build 3.21, `lib/libvulkan_powervr_mesa.so`
+`472ed6c6c9b80ea133ee1fae27703e034fc1abe50b51d3dbfb3955e4b46467d8` (DominicBoettger/mesa `rango-wip/pvr-reset-test`
+3d1b80a1: the tested da2f752a plus "report a refused job submission as a
+lost device" abb9151b, "signal the points of a submit refused with a lost
+device" 661cd194, and the fragment-job log 60681e0c/3d1b80a1, which stays
+off unless `RANGO_DIAG_FRAG` or `/run/rango-diag/frag` is set). The binary
+is taken unchanged from the signed 3.21 package. No null-pipeline guard
+and no vertex-input change, so Omaphone still triggers its guilty reset
+(hub bundle 20261208-gpu-icd-reset-2). Profile input
+`88aff2824ce58dbcd97ebb75b27c92016a5d540754c7cecc77b6b44b902ba941`; package
+`2636f9cb7c2f945f6cf1cf7297a5d866f82c9d6aabc9ae7a2734cb1deac798b7` (SOURCE_DATE_EPOCH 1796694723, `.pkg.tar.zst`).
