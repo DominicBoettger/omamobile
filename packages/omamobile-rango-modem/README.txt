@@ -34,3 +34,8 @@ build tree with Android clang-r596125 (reproducible); copy work/modules/*.ko
 to prebuilt/modules/ next to the PKGBUILD; prepare() checks the digests.
 
 Tests: python3 -B test-prepare.py (mocked kernel and hardware).
+
+Call audio (not in this package yet): build-voice.sh <linux clone> 1765997cd
+85c51ae33 <new work dir> builds the three-module call-audio set (cpif.ko
+with the modem notifier interface, modem_notifier.ko, snd-soc-lga-aoc.ko)
+from the curated CPIF and the reviewed audio sources, reproducibly.
