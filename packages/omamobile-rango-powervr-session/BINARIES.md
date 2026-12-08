@@ -22,10 +22,10 @@ The package archive was `omamobile-rango-powervr-session-0.1.0-3.12-aarch64.pkg.
 `test-profile.py` replays the scripts against a fake root and needs the
 three binaries in `payload/`.
 
-## Planned for the next release (above 0.1.0-3.26; oma-gpu, 2026-12-08)
+## Planned for the next release (above 0.1.0-3.27; oma-gpu, 2026-12-08)
 
 The next real release must sort above every test build (0.1.0-3.20 to
-3.26), for example 0.1.0-4. Its ICD takes, on top of the tested da2f752a:
+3.27), for example 0.1.0-4. Its ICD takes, on top of the tested da2f752a:
 - DominicBoettger/mesa 965512a2 "pvr/volcanic: drop draws without a bound
   graphics pipeline" (branch `rango-wip/pvr-null-pipeline-draw-2`), tested
   in 0.1.0-3.23 by hub run 20261208-gpu-guard-1 (PASS: Omaphone on PowerVR
