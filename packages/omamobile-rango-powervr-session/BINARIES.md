@@ -1,5 +1,29 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Binaries of the 0.1.0-5 payload
+# Binaries of the 0.1.0-5.2 test payload
+
+Test release 0.1.0-5.2 is the 0.1.0-5 payload (described below) with a
+new Vulkan ICD and nothing else changed. It is a test package for the hub
+run r040-fix-2, not a release. It was built with this PKGBUILD from a
+`profile-input.tar.gz` (sha256
+`13be5617abc40d55c37e630aa58cf155d637df4c631c1d39314044342b41d4c5`), made from 0.1.0-5's input (5fe62032) by
+rango-integration `ops/gpu/session-pkg/make-variant.py --icd`. Against
+0.1.0-5's input only the ICD and its `payload/SHA256SUMS` line differ.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `274902120e57f2ce67f6a3680305a4219b62078282ba88e71252e21b4be2bc67` | DominicBoettger/mesa `rango-wip/pvr-r040-2` 52d3868d508, see below |
+
+The ICD branch is 0.1.0-5's ICD source 8b44a70e (`rango-wip/pvr-release-5`)
+plus two commits for R-040: 75605879ea6 "pvr/volcanic: give texture
+queries the image state words in shared registers" and 52d3868d508 "pco:
+read Volcanic image state for texture and image queries". Volcanic binds
+images by texture state heap index, so its shared registers held no image
+state and every textureSize, imageSize, textureQueryLevels and
+textureSamples returned defaults; GSK's straight-alpha convert pass then
+read only one texel per texture. The ICD is built with the tested-ICD
+recipe below, from a `git archive` of 52d3868d508.
+
+## Binaries of the 0.1.0-5 payload
 
 Release 0.1.0-5 is the 0.1.0-4 payload (described below) with a new
 Vulkan ICD and `QSG_RHI_BACKEND=vulkan` exported by `run-session`, so Qt
