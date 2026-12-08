@@ -1,4 +1,24 @@
 <!-- SPDX-License-Identifier: MIT -->
+# Binaries of the 0.1.0-4.2 test payload (goal 2, fragment-job log)
+
+0.1.0-4.2 is a diagnostic test build, not a release: the 0.1.0-4 payload
+below with one change, the Vulkan ICD. Its `profile-input.tar.gz` (sha256
+`ed91ae1292b4c2ba9e51b777c3a6eef58ebff9659ae1467e6a9472047cffb959`) comes from 3.12's input through
+rango-integration `ops/gpu/session-pkg/make-variant.py` (`--icd`,
+`--powervr-note` eb0f12a6), the same as 0.1.0-4's.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `61f6cdda9e4544e455d4cb1b32997350fc25d0b3561e455b6b7e0493e3c9dcb9` | DominicBoettger/mesa `rango-wip/pvr-frag-diag-rel` 43ba7685 = `rango/pvr-d120-icd-2` f802c16c + the three rango-diag commits of `rango-wip/pvr-reset-test` (60681e0c, 3d1b80a1, c6e020b4) |
+
+The ICD is built with the recipe below. The diagnostic commits do
+nothing unless `/run/rango-diag/frag` exists when a Vulkan process
+starts. Then each process writes the addresses of its fragment jobs to
+`/run/rango-diag/frag-<pid>.log` (never the journal): its first 200
+jobs in full, then jobs with an odd address only, at most 20000 lines
+per process. It sorts above 0.1.0-4 and below a release 0.1.0-5. Its hub
+run (20261208-gpu-goal2-frag-1) reinstalls 0.1.0-4 at the end.
+
 # Binaries of the 0.1.0-4 payload
 
 Release 0.1.0-4 is the tested 0.1.0-3.12 payload (described below) with a
