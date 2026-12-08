@@ -49,3 +49,17 @@ libunwind, lua; release, prefix /opt/pvr-volcanic, path
 /out/d120-pvr-submit-timing); the same recipe rebuilds da2f752a to
 `407b6f54…` byte for byte. Profile input `fcb7fd59fe7b8c58099cfa19aed0f3d42131a3895382f9d59715ac55ca10d1f1`; package
 `64038e5afd8579ef595af690ec029143ec6bc92aa741664b057851edf94262c1` (SOURCE_DATE_EPOCH 1796694723, `.pkg.tar.zst`).
+
+## Test build 0.1.0-3.22 (oma-gpu, not a release)
+
+As 3.21, with the ICD `e1684e695a65ad87ce107358207350c87236a3fd9e484447d776014d1c57e111` from
+DominicBoettger/mesa `rango-wip/pvr-reset-test` c6e020b4: the
+fragment-job diagnostic writes to `/run/rango-diag/frag-<pid>.log`
+instead of the journal and is bounded (first 200 jobs in full, then odd
+jobs only, at most 20000 lines per process). Profile input
+`8c5c49642b2bd9961618d1d54b87434ed92142c135b1e3f8d6eb99fee8bf0fab`; package
+`7317e0062666b5c33a1d8594852c1fca136aefe4b1a217a3f9fc4acbfc6fbdc2`.
+
+**Versions.** 3.20, 3.21 and 3.22 are test builds above the installed
+release 3.12; each measurement run reinstalls 3.12. The next real
+release of this package must be above 3.22 (for example 0.1.0-4).
