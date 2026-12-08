@@ -21,3 +21,15 @@ The package archive was `omamobile-rango-powervr-session-0.1.0-3.12-aarch64.pkg.
 (sha256 `00a9712d890deb7cbbdc0c5f13fffa1c5cd00c5f625633a9147287f0d97f5600`).
 `test-profile.py` replays the scripts against a fake root and needs the
 three binaries in `payload/`.
+
+## Test build 0.1.0-3.20 (oma-gpu, not a release)
+
+Same binaries as 3.12. Only `payload/HOST-SHA256SUMS` changes: the loaded
+powervr build-id note is pinned to `aabebe8d30cecd91eda8482a4191044cade8dd1830f84b024197569f68ebc64a`,
+the module of omamobile-rango-gpu-prep 0.1.0-2.6 (`rango-wip/gpu-reset-fault`),
+so the session starts on that module for the reset-fault measurement; on
+the tested module (`bc149135…`) its preflight refuses, as intended.
+Profile input `c84460ce4f6e3dc94c2834f9fae3afdecb9c541e67c93ba99f3cb63125ef3482`, made from the 3.12 input
+with rango-integration `ops/gpu/session-pkg/make-variant.py`; package
+`bd29bf00d5af40ebb1a0fdaa618574627ea760f623acea148c067a65ef1b7ae5` (SOURCE_DATE_EPOCH 1796694723, `.pkg.tar.zst`).
+3.12 stays the tested release; the measurement run reinstalls it.
