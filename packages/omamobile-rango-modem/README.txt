@@ -33,9 +33,29 @@ the modules from linux-omamobile rango-wip/modem-curated against the d120
 build tree with Android clang-r596125 (reproducible); copy work/modules/*.ko
 to prebuilt/modules/ next to the PKGBUILD; prepare() checks the digests.
 
-Tests: python3 -B test-prepare.py (mocked kernel and hardware).
+Call audio (0.2.0, opt-in): the package also carries the call-audio set in
+modules/voice/ (cpif.ko with the modem notifier interface,
+modem_notifier.ko and the AoC driver snd-soc-lga-aoc.ko with its ap_voice
+parameter) and /usr/lib/modprobe.d/60-rango-modem-voice.conf, which makes
+load-aoc the install command for snd_soc_lga_aoc (boot load from the
+device package's modules-load.d and the platform alias alike).
 
-Call audio (not in this package yet): build-voice.sh <linux clone> 1765997cd
-85c51ae33 <new work dir> builds the three-module call-audio set (cpif.ko
-with the modem notifier interface, modem_notifier.ko, snd-soc-lga-aoc.ko)
-from the curated CPIF and the reviewed audio sources, reproducibly.
+Without the switch file /etc/omamobile/rango-modem-voice-enable nothing
+changes against 0.1.0: load-aoc loads the installed tree's driver at once
+(modprobe --ignore-install) and prepare loads the 0.1.0 set. The switch
+arms the next boot only: load-aoc first consumes it (renames it to
+rango-modem-voice-enable.consumed-<boot id> and syncs; if that fails, the
+tree's driver), so a hang or crash of the call-audio driver cannot repeat
+in the following boot. It then checks the d120 kernel and both modules'
+sha256, loads the sound core from the tree, then modem_notifier.ko and
+snd-soc-lga-aoc.ko ap_voice=1, each step bounded to 10 s; on any failure
+it loads the tree's driver. prepare loads voice/cpif.ko and requires the
+notifier and ap_voice=Y only in the boot that consumed the switch. The
+installed module tree is never changed.
+
+build-voice.sh <linux clone> 1765997cd 85c51ae33 <new work dir> builds
+the call-audio set (prebuilt/modules/voice/) from the curated CPIF and the
+reviewed audio sources, reproducibly; cpif.ko and the four overlays come
+from build-modules.sh as before.
+
+Tests: python3 -B test-prepare.py; bash test-load-aoc.sh.

@@ -1,0 +1,58 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# modprobe install command for snd_soc_lga_aoc
+# (/usr/lib/modprobe.d/60-rango-modem-voice.conf). It runs early, from udev
+# (the platform alias) or systemd-modules-load, in every boot.
+#
+# Opt-in, for one boot: without the switch file
+# /etc/omamobile/rango-modem-voice-enable it loads the installed tree's
+# driver at once, unchanged. With the switch it first consumes it (renames
+# it to rango-modem-voice-enable.consumed-<boot id> and syncs), so that a
+# hang or crash of the call-audio driver cannot repeat in the next boot;
+# if that fails it loads the tree's driver. Then it loads this package's call-audio AoC driver with ap_voice=1 (read-only once
+# loaded, so it must be the first bind) and the modem notifier the driver
+# and the call-audio cpif.ko need, after checking the d120 kernel and the
+# bytes of both modules. Every step is local (no network, no other unit) and
+# bounded in time; on any failed check, failed load or time-out it loads the
+# tree's driver instead and prepare then refuses the modem start in that
+# boot. Nothing is unloaded.
+set -u
+T=${OMAMOBILE_RANGO_MODEM_TEST_ROOT:-}
+SWITCH=/etc/omamobile/rango-modem-voice-enable
+D=/usr/lib/omamobile/rango-modem/modules/voice
+RELEASE=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
+NOTES=912db8b126bfd0fa7446f7a3579d6827712cdf6606bc4ad879b76afc690ba048
+NOTIFIER=3eed780875a6ff92cb9afb70973a4443f1063ea2081761f3534f9720379030f8
+AOC=e892dfde2f1dfc002a0c916e8c7e63103e061095219b7f2ce5324ea09dbea585
+LIMIT=10  # seconds for each load step
+
+tree() { exec modprobe --ignore-install snd_soc_lga_aoc; }
+[[ -f $T$SWITCH && ! -L $T$SWITCH ]] || tree
+
+say() { echo "rango-modem load-aoc: $*" >&2; }
+fallback() { say "$1; loading the installed tree's driver"; tree; }
+same() { [[ $(timeout "$LIMIT" sha256sum < "$1" 2>/dev/null) == "$2  -" ]]; }
+bounded() { timeout -k 2 "$LIMIT" "$@"; }
+
+# udev (alias) and systemd-modules-load can ask at the same time.
+exec 9> "$T/run/omamobile-rango-modem-aoc.lock" || fallback "no lock"
+flock -w "$LIMIT" 9 || fallback "lock not free within ${LIMIT}s"
+[[ -d $T/sys/module/snd_soc_lga_aoc ]] && exit 0
+[[ -f $T$SWITCH && ! -L $T$SWITCH ]] || tree  # consumed by the other caller
+
+boot=$(cat "$T/proc/sys/kernel/random/boot_id" 2>/dev/null) || fallback "no boot id"
+[[ $boot =~ ^[0-9a-f-]{36}$ ]] || fallback "no boot id"
+bounded mv -fT "$T$SWITCH" "$T$SWITCH.consumed-$boot" || fallback "the switch could not be consumed"
+bounded sync "$T$(dirname "$SWITCH")" || fallback "the consumed switch could not be synced"
+say "switch consumed for boot $boot"
+
+[[ -n $T || $(uname -r) == "$RELEASE" ]] || fallback "not the d120 kernel release"
+same "$T/sys/kernel/notes" "$NOTES" || fallback "kernel notes are not 912db8b1"
+same "$T$D/modem_notifier.ko" "$NOTIFIER" || fallback "unexpected modem_notifier.ko"
+same "$T$D/snd-soc-lga-aoc.ko" "$AOC" || fallback "unexpected snd-soc-lga-aoc.ko"
+bounded modprobe -a snd snd-pcm snd-soc-core || fallback "the sound core did not load"
+if [[ ! -d $T/sys/module/modem_notifier ]]; then
+  bounded insmod "$T$D/modem_notifier.ko" || fallback "modem_notifier did not load"
+fi
+bounded insmod "$T$D/snd-soc-lga-aoc.ko" ap_voice=1 || fallback "the call-audio driver did not load"
+say "call-audio AoC driver loaded (ap_voice=1)"
