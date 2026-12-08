@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-gpu-prep
 pkgver=0.1.0
-pkgrel=4
+pkgrel=4.1
 pkgdesc='Prepare the pinned PowerVR drivers on guarded Rango d120 (by hand, or at boot when PowerVR is the default)'
 arch=(aarch64)
 url='https://github.com/freesilicon/omamobile'
@@ -26,8 +26,8 @@ package() {
     install -Dm755 "$startdir/payload/rango-gpu-prep" "$pkgdir/usr/bin/rango-gpu-prep"
     install -Dm755 "$startdir/payload/rango-gpu-boot-prepare" "$pkgdir/usr/lib/omamobile/rango-gpu-prep/rango-gpu-boot-prepare"
     install -Dm644 "$startdir/payload/rango-gpu-boot-prepare.service" "$pkgdir/usr/lib/systemd/system/rango-gpu-boot-prepare.service"
-    # Enabled by the package; inert until the firmware is on the phone and
-    # PowerVR is the automatic-login default.
+    # Pulled in by this link only (the unit is static); inert until the
+    # firmware is on the phone and PowerVR is the automatic-login default.
     install -d "$pkgdir/usr/lib/systemd/system/graphical.target.wants"
     ln -s ../rango-gpu-boot-prepare.service "$pkgdir/usr/lib/systemd/system/graphical.target.wants/rango-gpu-boot-prepare.service"
     local name

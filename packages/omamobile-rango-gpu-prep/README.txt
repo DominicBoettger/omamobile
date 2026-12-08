@@ -66,6 +66,10 @@ when both hold:
 - the automatic login session is PowerVR (rango-session-default powervr).
 Otherwise it is skipped and nothing happens.
 
+The unit is static (0.1.0-4.1): it has no [Install] section, and the
+package's link in graphical.target.wants pulls it in. systemctl
+is-enabled reports "static"; removing the package removes the unit.
+
 It writes and syncs an attempt marker with the boot ID, runs
 rango-gpu-prep prepare with that firmware (60 s at most), and removes the
 marker. A marker from another boot means that boot died while preparing.

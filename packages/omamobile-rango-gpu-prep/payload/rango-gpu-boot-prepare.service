@@ -16,5 +16,6 @@ ExecStopPost=/usr/lib/omamobile/rango-gpu-prep/rango-gpu-boot-prepare after
 TimeoutStartSec=60
 TimeoutStopSec=30
 
-[Install]
-WantedBy=graphical.target
+# No [Install] section: the package's graphical.target.wants link pulls the
+# unit in, so systemctl is-enabled reports "static" and "systemctl disable"
+# cannot claim to turn it off. Remove the package to remove the unit.
