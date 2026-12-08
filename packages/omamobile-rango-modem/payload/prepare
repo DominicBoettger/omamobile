@@ -19,10 +19,11 @@ The modules of this package stay in /usr/lib/omamobile/rango-modem/modules
 the other five come from the installed d120 module tree. Every module is
 checked by sha256 and vermagic first.
 
-Call audio (0.2.0): cpif.ko carries the modem notifier interface. Its
-modem_notifier.ko and the call-audio AoC driver were loaded at boot by
-load-aoc (the modprobe install command for snd_soc_lga_aoc); prepare
-requires both, with the AoC's ap_voice=Y, and refuses otherwise.
+Call audio (0.2.0, opt-in): only with the switch file
+/etc/omamobile/rango-modem-voice-enable, prepare loads modules/voice/cpif.ko
+(the modem notifier interface) in place of modules/cpif.ko, and requires
+modem_notifier and the call-audio AoC driver (ap_voice=Y), which load-aoc
+loaded at boot. Without the switch it loads exactly the set of 0.1.0.
 
 One attempt per boot: a second start of the unit in the same boot is
 refused; reboot instead. Nothing is retried, unloaded or unbound. Each
@@ -49,11 +50,11 @@ VERMAGIC = f"{RELEASE} SMP preempt mod_unload aarch64"
 KERNEL_NOTES = "912db8b126bfd0fa7446f7a3579d6827712cdf6606bc4ad879b76afc690ba048"
 OWN_DIR = Path("/usr/lib/omamobile/rango-modem/modules")
 OWN = {  # linux-omamobile rango-wip/modem-curated 1765997cd, stripped
-    # cpif, modem_notifier and the AoC driver: build-voice.sh with the audio
-    # sources of 85c51ae33 (the call-audio set, VOICE.md in the hub)
-    "cpif": "3edaa42c0feb4f06019e3c780c54c9f5edfec476d80683ab6fc94f50c55d5af6",
-    "modem_notifier": "3eed780875a6ff92cb9afb70973a4443f1063ea2081761f3534f9720379030f8",
-    "snd-soc-lga-aoc": "e892dfde2f1dfc002a0c916e8c7e63103e061095219b7f2ce5324ea09dbea585",
+    "cpif": "aaa6c9f0ec80d3b3d7a675cb308e51f873fe34ea5952fa1c9151c4beb074246c",
+    # the call-audio set: build-voice.sh with the audio sources of 85c51ae33
+    "voice/cpif": "3edaa42c0feb4f06019e3c780c54c9f5edfec476d80683ab6fc94f50c55d5af6",
+    "voice/modem_notifier": "3eed780875a6ff92cb9afb70973a4443f1063ea2081761f3534f9720379030f8",
+    "voice/snd-soc-lga-aoc": "e892dfde2f1dfc002a0c916e8c7e63103e061095219b7f2ce5324ea09dbea585",
     "rango-spmi-overlay": "a10b215b8e8d2a1096105c856cd2153ff1f6369262354b4f515de8f9ca4d3057",
     "rango-cpif-memory": "beffe1946310f89ba94658d73462e5f2300fc2556f2471eebad2b189e09cedac",
     "rango-cpif-interface": "74510e056d674e3b6d2d8be308af1fd10b1f6c86a8ab4f53b4b84a3879338b36",
@@ -73,6 +74,7 @@ BASE = {  # the installed d120 module bundle 24b690d3
                       "ef0e8d151240c2d63bdafc75cfae5543a55eba3765d512756f5f04cbce863d1e"),
 }
 UNIT = "omamobile-modem.service"
+SWITCH = Path("/etc/omamobile/rango-modem-voice-enable")
 RUN = Path("/run/omamobile-rango-modem")
 BLOCK = Path("/run/modprobe.d/91-rango-modem-prepare.conf")
 DT = Path("/sys/firmware/devicetree/base")
@@ -122,7 +124,7 @@ def check_module(path, digest):
         raise Stop(f"unexpected vermagic for {path}: {magic!r}")
 
 
-def gates(boot):
+def gates(boot, voice):
     if os.uname().release != RELEASE and not T:
         raise Stop("not the d120 kernel release")
     if sha256("/sys/kernel/notes") != KERNEL_NOTES:
@@ -166,19 +168,20 @@ def gates(boot):
     for name in ("umts_boot0", "umts_rfs0"):
         if os.path.lexists(p(Path("/dev") / name)):
             raise Stop(f"/dev/{name} already present")
-    # The call-audio AoC driver and its notifier, loaded at boot by load-aoc.
-    if not os.path.isdir(p("/sys/module/modem_notifier")):
-        raise Stop("modem_notifier is not loaded (load-aoc did not run or fell back)")
-    if not os.path.exists(p("/sys/module/snd_soc_lga_aoc/parameters/ap_voice")):
-        raise Stop("the call-audio AoC driver is not loaded")
-    expect("/sys/module/snd_soc_lga_aoc/parameters/ap_voice", "Y")
+    if voice:
+        # The call-audio AoC driver and its notifier, loaded at boot by load-aoc.
+        if not os.path.isdir(p("/sys/module/modem_notifier")):
+            raise Stop("voice: modem_notifier is not loaded (load-aoc did not run or fell back)")
+        if not os.path.exists(p("/sys/module/snd_soc_lga_aoc/parameters/ap_voice")):
+            raise Stop("voice: the call-audio AoC driver is not loaded")
+        expect("/sys/module/snd_soc_lga_aoc/parameters/ap_voice", "Y")
     for name, digest in OWN.items():
         check_module(OWN_DIR / f"{name}.ko", digest)
     for path, digest in BASE.values():
         check_module(path, digest)
 
 
-def load():
+def load(voice):
     fd = os.open(p("/dev/watchdog0"), os.O_WRONLY | os.O_CLOEXEC)
     armed = True
     try:
@@ -224,7 +227,7 @@ def load():
         expect(DT / "cpif/status", "disabled")
         insert(BASE["pcie-gs201-cp"][0], "allow_hw=1")
         expect("/sys/module/pcie_gs201_cp/parameters/allow_hw", "Y")
-        insert(OWN_DIR / "cpif.ko")
+        insert(OWN_DIR / ("voice/cpif.ko" if voice else "cpif.ko"))
         insert(OWN_DIR / "rango-cpif-interface.ko")
         expect_driver(CP, "cp_interface")
         expect(CP / "modem_state", "OFFLINE")
@@ -260,9 +263,11 @@ def main():
         return 1
     (p(RUN) / "attempt").write_text(boot + "\n")
     try:
-        gates(boot)
+        voice = p(SWITCH).is_file() and not p(SWITCH).is_symlink()
+        say(f"VOICE={'on' if voice else 'off'}")
+        gates(boot, voice)
         say("GATES=PASS")
-        load()
+        load(voice)
     except (Stop, OSError, subprocess.SubprocessError, ValueError) as error:
         say(f"RESULT=FAIL {error}")
         return 1
