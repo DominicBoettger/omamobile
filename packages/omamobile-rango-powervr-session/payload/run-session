@@ -12,4 +12,8 @@ export LAGUNA_RENDER_MODE=pvr-volcanic PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1
 export VK_DRIVER_FILES="$profile/icd/powervr_mesa_icd.aarch64.json"
 export LAGUNA_PVR_ICD="$VK_DRIVER_FILES"
 export OMARCHY_SHELL_ENV_DIR="$profile/shell-env"
+# Qt Quick apps render through Vulkan on PowerVR, as the shell does: Qt
+# Quick on OpenGL through Zink faults the GPU on Volcanic (R-024, goal 2)
+# and can take the compositor down with it.
+export QSG_RHI_BACKEND=vulkan
 exec /usr/bin/start-hyprland --path "$profile/run-gpu" -- "$@"

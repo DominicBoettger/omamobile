@@ -82,6 +82,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert call["args"] == ["--path", str(profile / "run-gpu"), "--", "--fixture"]
     assert call["env"]["GALLIUM_DRIVER"] == "zink"
     assert call["env"]["OMARCHY_SHELL_ENV_DIR"] == str(profile / "shell-env")
+    assert call["env"]["QSG_RHI_BACKEND"] == "vulkan"
     assert all(key not in call["env"] for key in
                ("LIBGL_ALWAYS_SOFTWARE", "GBM_ALWAYS_SOFTWARE", "QT_QUICK_BACKEND", "AQ_DEFER_PRIMARY_RENDERER"))
     fixture("sys/module/powervr/parameters/laguna_demand_khz", "806000")

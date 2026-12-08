@@ -2,15 +2,18 @@
 # Binaries of the 0.1.0-5 payload
 
 Release 0.1.0-5 is the 0.1.0-4 payload (described below) with a new
-Vulkan ICD. Everything else is unchanged, including the pin to the
-powervr.ko of gpu-prep 0.1.0-3. It was built with this PKGBUILD from a
-`profile-input.tar.gz` (sha256
-`9f0827b5375e65c7449db0b89432dd22f74d192ca20267d76f8a4700882e00c5`), made from 3.12's input by rango-integration
-`ops/gpu/session-pkg/make-variant.py` (`--icd`, `--powervr-note`
-eb0f12a6), as 0.1.0-4's.
+Vulkan ICD and `QSG_RHI_BACKEND=vulkan` exported by `run-session`, so Qt
+Quick apps render through Vulkan as the shell does. Everything else is
+unchanged, including the pin to the powervr.ko of gpu-prep 0.1.0-3. It
+was built with this PKGBUILD from a `profile-input.tar.gz` (sha256
+`5fe62032969024f9b893886a48186d738f2dae0e6c451ba7790a8949deb6ecb1`), made by rango-integration
+`ops/gpu/session-pkg/make-variant.py` with `--run-session` from the
+ICD-only input `9f0827b5375e65c7449db0b89432dd22f74d192ca20267d76f8a4700882e00c5`, which came from 3.12's input with
+`--icd` and `--powervr-note` eb0f12a6, as 0.1.0-4's.
 
 | Payload file | sha256 | Source |
 | --- | --- | --- |
+| `run-session` | `60f5c41d06a109f19c512ca91d6be7bd35057cc3f3da1a23e9b95b09c332f225` | this repository, `payload/run-session` |
 | `lib/libvulkan_powervr_mesa.so` | `681950e705fbf05ddc591a88a8642e167006f81a315fcb8e0b2d8f31cd3f8f24` | DominicBoettger/mesa `rango-wip/pvr-release-5` 8b44a70e, see below |
 
 The ICD branch is 0.1.0-4's ICD source f802c16c (`rango/pvr-d120-icd-2`)
