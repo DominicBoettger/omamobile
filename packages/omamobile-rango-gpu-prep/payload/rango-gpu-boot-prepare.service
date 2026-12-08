@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Prepare the Rango GPU when the default session is PowerVR
+Documentation=file:///usr/share/doc/omamobile-rango-gpu-prep/README.txt
+After=basic.target
+Before=display-manager.service omamobile-modem.service
+ConditionPathExists=/var/lib/omamobile-vendor/gpu/rgx.fw.signed
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecCondition=/usr/lib/omamobile/rango-gpu-prep/rango-gpu-boot-prepare condition
+ExecStart=/usr/lib/omamobile/rango-gpu-prep/rango-gpu-boot-prepare prepare
+ExecStopPost=/usr/lib/omamobile/rango-gpu-prep/rango-gpu-boot-prepare after
+# SDDM waits for this unit; never long.
+TimeoutStartSec=60
+TimeoutStopSec=30
+
+[Install]
+WantedBy=graphical.target

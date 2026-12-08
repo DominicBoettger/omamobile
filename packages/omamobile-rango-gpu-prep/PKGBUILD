@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-gpu-prep
 pkgver=0.1.0
-pkgrel=3
-pkgdesc='Manually prepare the pinned PowerVR drivers on guarded Rango d120'
+pkgrel=4
+pkgdesc='Prepare the pinned PowerVR drivers on guarded Rango d120 (by hand, or at boot when PowerVR is the default)'
 arch=(aarch64)
 url='https://github.com/freesilicon/omamobile'
 license=(MIT GPL-2.0-only)
-depends=(python kmod systemd util-linux omamobile-device-rango 'omamobile-rango-fastboot-native=0.1.1-11')
+depends=(python kmod systemd util-linux omamobile-device-rango omamobile-rango-autologin 'omamobile-rango-fastboot-native=0.1.1-11')
 options=(!strip !debug)
 
 # The PFSM module comes from the linux-omamobile tag
@@ -24,6 +24,12 @@ SUMS
 
 package() {
     install -Dm755 "$startdir/payload/rango-gpu-prep" "$pkgdir/usr/bin/rango-gpu-prep"
+    install -Dm755 "$startdir/payload/rango-gpu-boot-prepare" "$pkgdir/usr/lib/omamobile/rango-gpu-prep/rango-gpu-boot-prepare"
+    install -Dm644 "$startdir/payload/rango-gpu-boot-prepare.service" "$pkgdir/usr/lib/systemd/system/rango-gpu-boot-prepare.service"
+    # Enabled by the package; inert until the firmware is on the phone and
+    # PowerVR is the automatic-login default.
+    install -d "$pkgdir/usr/lib/systemd/system/graphical.target.wants"
+    ln -s ../rango-gpu-boot-prepare.service "$pkgdir/usr/lib/systemd/system/graphical.target.wants/rango-gpu-boot-prepare.service"
     local name
     for name in clk-lga-gpu-pf-state powervr; do
         install -Dm644 "$startdir/prebuilt/modules/$name.ko" "$pkgdir/usr/lib/omamobile/rango-gpu-prep/modules/$name.ko"

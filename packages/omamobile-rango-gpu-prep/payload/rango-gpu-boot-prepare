@@ -1,0 +1,195 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Prepare the Rango GPU at boot when the default session is PowerVR.
+
+rango-gpu-boot-prepare.service runs this before the display manager:
+
+  condition  exit 0 when the automatic login session is the PowerVR one
+             (omarchy-rango-auto.desktop), else 1 (the unit is skipped)
+  prepare    the preparation, with the firmware kept on the phone in
+             /var/lib/omamobile-vendor/gpu/rgx.fw.signed (root 0700/0600)
+  after      ExecStopPost: falls back when the unit did not succeed (a
+             timeout or a kill), and the default is still PowerVR
+
+prepare writes and syncs an attempt marker with this boot's ID before it
+runs rango-gpu-prep, and removes it after. A marker left by another boot
+means that boot died during the preparation; then there is no attempt.
+
+Fallback, once and persistent: the automatic login switches to the software
+session (rango-session-default software) until someone selects PowerVR
+again, last-failure records why, the journal gets
+RANGO_GPU_BOOT_PREPARE=fallback, and the unit fails (visible in systemctl).
+There is no retry in a boot and none in the next boot.
+"""
+
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import time
+
+ROOT = Path(os.environ.get("RANGO_GPU_BOOT_ROOT", "/"))
+OWNER = int(os.environ.get("RANGO_GPU_BOOT_OWNER", "0"))  # tests run unprivileged
+PREP = os.environ.get("RANGO_GPU_PREP", "/usr/bin/rango-gpu-prep")
+SESSION = os.environ.get("RANGO_SESSION_DEFAULT", "/usr/bin/rango-session-default")
+POWERVR = "omarchy-rango-auto.desktop"
+DIR = "var/lib/omamobile-vendor/gpu"
+FIRMWARE = DIR + "/rgx.fw.signed"
+ATTEMPT = DIR + "/attempt"
+FAILURE = DIR + "/last-failure"
+STATE = "run/rango-gpu-prep/boot-prepare"
+
+
+def path(name):
+    return ROOT / name
+
+
+def say(text):
+    print(f"RANGO_GPU_BOOT_PREPARE={text}", flush=True)
+
+
+def boot_id():
+    return path("proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def default_session():
+    env = dict(os.environ)
+    if str(ROOT) != "/":
+        env["RANGO_SESSION_ROOT"] = str(ROOT)
+    out = subprocess.run([SESSION, "status"], capture_output=True, text=True, env=env, timeout=10)
+    prefix = "Automatic login session: "
+    line = out.stdout.strip()
+    return line[len(prefix):] if line.startswith(prefix) else ""
+
+
+def sync_write(name, text, mode=0o600):
+    file = path(name)
+    tmp = file.with_name(file.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+    try:
+        os.write(fd, text.encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, file)
+    sync_dir(file.parent)
+
+
+def sync_dir(folder):
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def remove(name):
+    file = path(name)
+    try:
+        file.unlink()
+    except FileNotFoundError:
+        return
+    sync_dir(file.parent)
+
+
+def run_state(text):
+    file = path(STATE)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text + "\n")
+
+
+def fallback(reason, output=""):
+    """Software default until someone selects PowerVR again; exit 1."""
+    env = dict(os.environ)
+    if str(ROOT) != "/":
+        env["RANGO_SESSION_ROOT"] = str(ROOT)
+    switched = subprocess.run([SESSION, "software"], capture_output=True, text=True,
+                              env=env, timeout=10).returncode == 0
+    try:
+        boot = boot_id()
+    except OSError:
+        boot = "unknown"
+    tail = "\n".join(output.strip().splitlines()[-20:])
+    record = (f"boot_id={boot}\ntime={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n"
+              f"reason={reason}\nsoftware_default={'set' if switched else 'FAILED'}\n")
+    if tail:
+        record += "output:\n" + tail + "\n"
+    try:
+        if path(DIR).is_dir():
+            sync_write(FAILURE, record)
+        remove(ATTEMPT)
+    except OSError as err:
+        say(f"fallback-record-failed {err}")
+    run_state(f"result=fallback reason={reason}")
+    say(f"fallback reason={reason} software_default={'set' if switched else 'FAILED'}")
+    return 1
+
+
+def firmware_ok():
+    folder, file = path(DIR).lstat(), path(FIRMWARE).lstat()
+    return (stat.S_ISDIR(folder.st_mode) and folder.st_uid == OWNER and stat.S_IMODE(folder.st_mode) == 0o700 and
+            stat.S_ISREG(file.st_mode) and file.st_uid == OWNER and stat.S_IMODE(file.st_mode) == 0o600)
+
+
+def condition():
+    session = default_session()
+    if session != POWERVR:
+        say(f"skipped default={session or 'unknown'}")
+        return 1
+    if path("run/rango-fastboot-native/root.json").exists():
+        say("skipped fastboot-maintenance")
+        return 1
+    return 0
+
+
+def prepare():
+    boot = boot_id()
+    try:
+        earlier = path(ATTEMPT).read_text().strip()
+    except FileNotFoundError:
+        earlier = None
+    if earlier is not None:
+        if earlier == boot:
+            return fallback("second attempt in the same boot")
+        return fallback(f"interrupted earlier attempt boot_id={earlier}")
+    try:
+        if not firmware_ok():
+            return fallback("firmware owner or mode")
+    except OSError as err:
+        return fallback(f"firmware missing ({err.strerror})")
+    sync_write(ATTEMPT, boot + "\n")
+    try:
+        done = subprocess.run([PREP, "prepare", "--firmware", str(path(FIRMWARE))],
+                              capture_output=True, text=True)
+    except OSError as err:
+        return fallback(f"rango-gpu-prep not runnable ({err.strerror})")
+    output = done.stdout + done.stderr
+    if done.returncode != 0:
+        last = (output.strip().splitlines() or ["no output"])[-1]
+        return fallback(f"rango-gpu-prep exit {done.returncode}: {last}", output)
+    remove(ATTEMPT)
+    run_state("result=ok")
+    say("ok")
+    return 0
+
+
+def after():
+    result = os.environ.get("SERVICE_RESULT", "success")
+    if result == "success":
+        return 0
+    if default_session() != POWERVR:
+        return 0  # prepare's own fallback already ran
+    return fallback(f"unit result {result}")
+
+
+def main():
+    actions = {"condition": condition, "prepare": prepare, "after": after}
+    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+        print("usage: rango-gpu-boot-prepare condition|prepare|after", file=sys.stderr)
+        return 2
+    return actions[sys.argv[1]]()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

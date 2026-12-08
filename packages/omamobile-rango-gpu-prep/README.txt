@@ -2,8 +2,9 @@ Rango d120 GPU preparation
 ==========================
 
 rango-gpu-prep loads the two pinned PowerVR modules on a guarded Rango boot,
-once per boot and only on request. The package installs no systemd unit,
-no module autoload file and no initramfs hook. The modules stay in
+once per boot: by hand, or at boot through rango-gpu-boot-prepare.service
+(below). The package installs no module autoload file and no initramfs
+hook. The modules stay in
 /usr/lib/omamobile/rango-gpu-prep/modules, outside the kernel's module tree,
 and depmod is not run.
 
@@ -55,4 +56,31 @@ the tag rebuilds to 0891ed12 bit for bit):
 Put them in prebuilt/modules/ next to the PKGBUILD; prepare() checks both
 digests.
 
-Tests: python3 -B test-gpu-prep.py (mocked hardware and kernel).
+Boot preparation (0.1.0-4)
+--------------------------
+rango-gpu-boot-prepare.service runs before the display manager and only
+when both hold:
+- the firmware is kept on the phone in
+  /var/lib/omamobile-vendor/gpu/rgx.fw.signed (folder root 0700, file root
+  0600; put there by the operator, never in a package or image);
+- the automatic login session is PowerVR (rango-session-default powervr).
+Otherwise it is skipped and nothing happens.
+
+It writes and syncs an attempt marker with the boot ID, runs
+rango-gpu-prep prepare with that firmware (60 s at most), and removes the
+marker. A marker from another boot means that boot died while preparing.
+
+Any failure (rango-gpu-prep refuses or fails, the firmware's owner or mode
+is wrong, a marker from another boot, the 60 s timeout) falls back once:
+the automatic login becomes the software session until someone runs
+rango-session-default powervr again; the unit fails;
+/var/lib/omamobile-vendor/gpu/last-failure and the journal
+(RANGO_GPU_BOOT_PREPARE=fallback reason=...) say why. There is no retry.
+
+The modem must be idle for rango-gpu-prep; the unit runs before
+omamobile-modem.service. A boot with a prepared GPU and a started modem is
+not tested.
+
+Tests: python3 -B test-gpu-prep.py (mocked hardware and kernel) and
+python3 -B test-boot-prepare.py (the boot helper against a fake root with
+the real rango-session-default).
