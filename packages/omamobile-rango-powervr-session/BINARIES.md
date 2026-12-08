@@ -21,3 +21,16 @@ The package archive was `omamobile-rango-powervr-session-0.1.0-3.12-aarch64.pkg.
 (sha256 `00a9712d890deb7cbbdc0c5f13fffa1c5cd00c5f625633a9147287f0d97f5600`).
 `test-profile.py` replays the scripts against a fake root and needs the
 three binaries in `payload/`.
+
+## Test build 0.1.0-3.25 (oma-gpu, not a release)
+
+As 3.12, with the loaded powervr note pinned to
+`eb0f12a69515635a810f6e4fac48bcb5dad667d4ee93708942a91df7574420e6` (the gpu-prep 0.1.0-2.7 module) and the ICD
+`lib/libvulkan_powervr_mesa.so` `70bba2f80004f87bf93b28adff0f6e9dd9eea03b63c34f65d7b65418d60059d8` built from
+DominicBoettger/mesa `rango-wip/pvr-vs-input-size` 248a5dcc: the guard ICD
+of 3.23 (965512a2) plus two commits, "stop limiting vertex shaders to 32
+input dwords" and "count coefficient registers by component" (R-038).
+Built like the tested ICD (ALARM image c63e3593, release, prefix
+/opt/pvr-volcanic, path /out/d120-pvr-submit-timing). Profile input
+`2630dd133d9f750794085f1542f9c55726cc973c7b10be2d476c12a47f32ed6b`; package
+`ed604e617d70a4d67a5bd1a12ab0425fb482a7a152cc6728585406a4ade1dc6a` (SOURCE_DATE_EPOCH 1796694723, `.pkg.tar.zst`).
