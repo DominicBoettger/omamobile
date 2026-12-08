@@ -1,0 +1,30 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Patches 0041 (idle.displayOff) and 0042 (the screen-lock-off marker) on
+# the patched lock and idle services, offscreen in qmltestrunner, with
+# Omarchy's real Commons from the package (test/patches.py passes the patched
+# shell directory) and Quickshell stubbed (test/qml-stubs). The lock's preview
+# window (a PanelWindow with layer-shell attachments, unrelated to locking) is
+# left out of the copy under test. Exits 77 without qmltestrunner.
+#   test/lock-off SHELL_DIR
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+shell=${1:?usage: lock-off SHELL_DIR}
+runner=$(command -v qmltestrunner6 || command -v /usr/lib/qt6/bin/qmltestrunner || command -v /usr/lib64/qt6/bin/qmltestrunner || command -v qmltestrunner || true)
+[[ -n $runner ]] || { echo "lock-off: no qmltestrunner" >&2; exit 77; }
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/qs" "$work/plugins/services"
+cp -r "$shell/Commons" "$shell/Ui" "$work/qs/"
+# What the lock's views need to load, as test/lock-glance copies it
+cp -r "$shell/plugins/lock" "$shell/plugins/notifications" "$work/plugins/"
+cp -r "$shell/plugins/services/media" "$shell/plugins/services/idle" "$work/plugins/services/"
+awk '/^  PanelWindow \{/ { skip = 1 } !skip { print } skip && /^  \}$/ { skip = 0 }' \
+  "$shell/plugins/lock/Service.qml" >"$work/plugins/lock/Service.qml"
+grep -q '^  PanelWindow' "$work/plugins/lock/Service.qml" && { echo "lock-off: preview window still there" >&2; exit 1; }
+cp "$here/lock-off.qml" "$work/tst_lock_off.qml"
+
+export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QML_DISABLE_DISK_CACHE=1
+export QML_XHR_ALLOW_FILE_READ=1 LC_ALL=C LANG=C
+exec "$runner" -import "$here/qml-stubs" -import "$work" -input "$work/tst_lock_off.qml"

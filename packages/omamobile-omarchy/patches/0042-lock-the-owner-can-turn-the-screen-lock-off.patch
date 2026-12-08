@@ -1,0 +1,103 @@
+# Lock: the owner can turn the screen lock off (/etc/omamobile/screen-lock-off).
+# A test phone without data should never show a lock, while the account
+# keeps its password for sudo, login and polkit. The lock is asked for from
+# many places (a session-start lock, the idle lock, the power key, a display
+# going dark while unlocked, omarchy-system-lock), and they all end in this
+# service. While the marker is a non-empty file, every request to lock is
+# refused here, with "disabled" from the lock IPC and "lock-denied: disabled"
+# in the log, before anything is locked. The PAM files are not touched and
+# nothing depends on a PAM failure. One exception: a stranded lock left by a
+# crashed shell already holds the screen, and only a lock of this shell can
+# be opened again, so its recovery still takes the lock (with the PIN as
+# before). The marker is read at the shell's start (blockLoading) and again
+# at every request, and its watcher follows changes. `omarchy-shell lock
+# status` reports it as "disabled". Removing the file brings the lock back.
+
+--- i/shell/plugins/lock/Service.qml
++++ w/shell/plugins/lock/Service.qml
+@@ -23,6 +23,8 @@
+   property bool authenticatingPassword: false
+   property bool fingerprintAuthenticating: false
+   property bool passwordPamConfigured: false
++  // The owner turned the screen lock off (lockOffMarker): no lock is taken.
++  property bool lockDisabled: false
+   property bool fingerprintConfigured: false
+   property bool keypad: false
+   property int fingerprintUnreachedStreak: 0
+@@ -140,7 +142,9 @@
+ 
+     strandedLock = false
+     logEvent("lock-stranded: recovering")
+-    beginLock()
++    // Even with the lock turned off: a stranded lock already holds the
++    // screen, and only a lock of this shell can be opened again.
++    beginLock(true)
+   }
+ 
+   function refreshBackground() {
+@@ -218,8 +222,19 @@
+     if (fingerprintPam.active) fingerprintPam.abort()
+   }
+ 
+-  function beginLock() {
++  // Read the marker now, not only when its watcher fires: a marker created
++  // before the shell started has to count from the first request on.
++  function lockTurnedOff() {
++    lockOffMarker.reload()
++    return lockDisabled
++  }
++
++  function beginLock(evenWhenTurnedOff) {
+     keypadToggle.reload()
++    if (!evenWhenTurnedOff && lockTurnedOff()) {
++      logEvent("lock-denied: disabled")
++      return false
++    }
+     if (!passwordPamConfigured) {
+       logEvent("lock-denied: missing-pam")
+       return false
+@@ -884,6 +899,25 @@
+     onFileChanged: reload()
+   }
+ 
++  // The owner's switch for a device without a screen lock (a test phone
++  // without data): while /etc/omamobile/screen-lock-off is a non-empty file,
++  // every request to lock is refused with "disabled", whoever asks (the
++  // lock IPC, so omarchy-system-lock, an idle lock, a session-start lock and
++  // hardware keys). The account and its password stay as they are: sudo,
++  // login, polkit and the lock's PAM file are not touched, and removing the
++  // file brings the lock back. Read at once (blockLoading), so it counts
++  // from the shell's start.
++  FileView {
++    id: lockOffMarker
++    path: "/etc/omamobile/screen-lock-off"
++    blockLoading: true
++    watchChanges: true
++    printErrors: false
++    onLoaded: root.lockDisabled = text().length > 0
++    onLoadFailed: root.lockDisabled = false
++    onFileChanged: reload()
++  }
++
+   // No lock before PAM is known good. An answer from before then may be stale --
+   // the failsafe can be cleared from a TTY -- so re-ask rather than act on it.
+   onPasswordPamConfiguredChanged: {
+@@ -906,6 +940,10 @@
+     target: "lock"
+ 
+     function lock(): string {
++      if (!root.currentlyLocked() && root.lockTurnedOff()) {
++        root.logEvent("lock-denied: disabled")
++        return "disabled"
++      }
+       if (!root.passwordPamConfigured) return "missing-pam"
+       // omarchy-system-sleep-lock asks for the lock before every suspend.
+       if (root.currentlyLocked()) root.noteSleepRequested()
+@@ -945,6 +983,7 @@
+         secure: sessionLock.secure,
+         realScreens: root.realScreenCount(),
+         passwordPam: root.passwordPamConfigured,
++        disabled: root.lockDisabled,
+         fingerprint: root.fingerprintConfigured,
+         fingerprintUnavailable: root.fingerprintUnavailable,
+         authenticating: root.authenticating,

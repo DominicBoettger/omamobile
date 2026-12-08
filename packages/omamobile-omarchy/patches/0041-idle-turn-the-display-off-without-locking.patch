@@ -1,0 +1,146 @@
+# Idle: turn the display off without locking (idle.displayOff, seconds).
+# Omarchy's idle service has two steps, the screensaver and the lock, and the
+# display goes dark only through the lock's own blank. A device whose owner
+# turned the lock off (patch 0042) kept its display lit for good: on a
+# phone's OLED that burns in and empties the battery. A third step runs the
+# lock's own blank command (keyboard backlight and display off) after
+# idle.displayOff seconds, without a lock. 0 or no value leaves it off, so
+# desktops and the phone profile are unchanged; it counts in the first idle
+# timeout and in idleTimersEnabled, so "screensaver": 0, "lock": 0,
+# "displayOff": 60 arms the monitor. A lock taken first stops it (the lock
+# blanks by itself). The wake is the idle service's as before: on a phone
+# (patch 0013) the hardware keys and the double tap light the display, on a
+# desktop omarchy-system-wake does. `omarchy-shell idle status` reports the
+# step's seconds, delay, timer and process.
+
+--- i/shell/plugins/services/idle/IdleModel.js
++++ w/shell/plugins/services/idle/IdleModel.js
+@@ -6,10 +6,11 @@
+ 
+ // 0 means the action is disabled, not "fire immediately". min(0, 300) would
+ // otherwise make IdleMonitor report idle as soon as an inhibitor is released.
+-function firstIdleTimeout(screensaverSeconds, lockSeconds) {
++function firstIdleTimeout(screensaverSeconds, lockSeconds, displayOffSeconds) {
+   var times = []
+   if (screensaverSeconds > 0) times.push(screensaverSeconds)
+   if (lockSeconds > 0) times.push(lockSeconds)
++  if (displayOffSeconds > 0) times.push(displayOffSeconds)
+   if (times.length === 0) return 0
+   var min = times[0]
+   for (var i = 1; i < times.length; i++) {
+--- i/shell/plugins/services/idle/Service.qml
++++ w/shell/plugins/services/idle/Service.qml
+@@ -21,12 +21,18 @@
+     ? shell.shellConfig.idle : (shell && shell.idleConfig ? shell.idleConfig : ({}))
+   readonly property int screensaverTimeoutSeconds: secondsFromConfig(idleConfig.screensaver, defaultScreensaverSeconds)
+   readonly property int lockTimeoutSeconds: secondsFromConfig(idleConfig.lock, defaultLockSeconds)
++  // Display off without a lock (idle.displayOff, seconds): for a device
++  // whose owner turned the lock off, so the display still goes dark. Off
++  // unless set; with a lock the lock's own blank turns the display off.
++  readonly property int displayOffTimeoutSeconds: secondsFromConfig(idleConfig.displayOff, 0)
+   readonly property bool screensaverEnabled: screensaverTimeoutSeconds > 0
+   readonly property bool lockEnabled: lockTimeoutSeconds > 0
+-  readonly property bool idleTimersEnabled: screensaverEnabled || lockEnabled
+-  readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout(screensaverTimeoutSeconds, lockTimeoutSeconds)
++  readonly property bool displayOffEnabled: displayOffTimeoutSeconds > 0
++  readonly property bool idleTimersEnabled: screensaverEnabled || lockEnabled || displayOffEnabled
++  readonly property int firstIdleTimeoutSeconds: IdleModel.firstIdleTimeout(screensaverTimeoutSeconds, lockTimeoutSeconds, displayOffTimeoutSeconds)
+   readonly property int screensaverDelaySeconds: IdleModel.delayAfterFirstIdle(screensaverTimeoutSeconds, firstIdleTimeoutSeconds)
+   readonly property int lockDelaySeconds: IdleModel.delayAfterFirstIdle(lockTimeoutSeconds, firstIdleTimeoutSeconds)
++  readonly property int displayOffDelaySeconds: IdleModel.delayAfterFirstIdle(displayOffTimeoutSeconds, firstIdleTimeoutSeconds)
+   readonly property bool idleEnabled: stayAwakeStateLoaded && !stayAwake
+   readonly property string screensaverClass: "org.omarchy.screensaver"
+ 
+@@ -73,10 +79,17 @@
+     runProcess(screensaverProcess, "screensaver", "[[ $(omarchy-shell lock isLocked 2>/dev/null) == \"true\" ]] || omarchy-launch-screensaver")
+   }
+ 
++  // The lock's own blank command, without the lock.
++  function turnDisplayOff(reason) {
++    logEvent("display-off", reason || "requested")
++    runProcess(displayOffProcess, "display-off", "omarchy-brightness-keyboard off; omarchy-brightness-display off")
++  }
++
+   function lockSystem(reason) {
+     logEvent("lock-system", reason || "requested")
+     screensaverTimer.stop()
+     lockTimer.stop()
++    displayOffTimer.stop()
+     screensaverLaunchGraceTimer.stop()
+     root.idledThisCycle = false
+     root.screensaverStartedThisCycle = false
+@@ -90,7 +103,7 @@
+       return
+     }
+ 
+-    logEvent("idle-cycle-start", "screensaver=" + root.screensaverTimeoutSeconds + " lock=" + root.lockTimeoutSeconds)
++    logEvent("idle-cycle-start", "screensaver=" + root.screensaverTimeoutSeconds + " lock=" + root.lockTimeoutSeconds + " displayOff=" + root.displayOffTimeoutSeconds)
+     root.idledThisCycle = true
+     root.screensaverStartedThisCycle = false
+     resetScreensaverWindows()
+@@ -112,12 +125,21 @@
+         lockTimer.restart()
+       }
+     }
++
++    if (root.displayOffEnabled) {
++      if (root.displayOffDelaySeconds === 0) turnDisplayOff("display-off-timeout-immediate")
++      else {
++        displayOffTimer.interval = root.displayOffDelaySeconds * 1000
++        displayOffTimer.restart()
++      }
++    }
+   }
+ 
+   function cancelIdleCycle(reason) {
+     logEvent("idle-cycle-cancel", reason || "requested")
+     screensaverTimer.stop()
+     lockTimer.stop()
++    displayOffTimer.stop()
+     screensaverLaunchGraceTimer.stop()
+ 
+     // A locked display is lit through the lock, which re-arms its blank timer;
+@@ -211,15 +233,19 @@
+       lock: root.lockTimeoutSeconds,
+       screensaverDelay: root.screensaverDelaySeconds,
+       lockDelay: root.lockDelaySeconds,
++      displayOff: root.displayOffTimeoutSeconds,
++      displayOffDelay: root.displayOffDelaySeconds,
+       screensaverWindows: root.screensaverWindowCount,
+       timers: {
+         screensaver: screensaverTimer.running,
+         lock: lockTimer.running,
++        displayOff: displayOffTimer.running,
+         screensaverLaunchGrace: screensaverLaunchGraceTimer.running
+       },
+       processes: {
+         screensaver: screensaverProcess.running,
+         lock: lockProcess.running,
++        displayOff: displayOffProcess.running,
+         wake: wakeProcess.running
+       },
+       lastEvent: root.lastEvent,
+@@ -324,6 +350,12 @@
+   }
+ 
+   Timer {
++    id: displayOffTimer
++    repeat: false
++    onTriggered: if (root.idleEnabled && root.idledThisCycle && root.displayOffEnabled) root.turnDisplayOff("display-off-timeout")
++  }
++
++  Timer {
+     id: screensaverLaunchGraceTimer
+     interval: 3000
+     repeat: false
+@@ -348,6 +380,10 @@
+     onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "lock exitCode=" + exitCode + " status=" + exitStatus) }
+   }
+   Process {
++    id: displayOffProcess
++    onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "display-off exitCode=" + exitCode + " status=" + exitStatus) }
++  }
++  Process {
+     id: wakeProcess
+     onExited: function(exitCode, exitStatus) { root.logEvent("process-exit", "wake exitCode=" + exitCode + " status=" + exitStatus) }
+   }
