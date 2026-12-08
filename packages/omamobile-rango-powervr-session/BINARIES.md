@@ -1,5 +1,61 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Binaries of the tested 0.1.0-3.12 payload
+# Binaries of the 0.1.0-4 payload
+
+Release 0.1.0-4 is the tested 0.1.0-3.12 payload (described below) with a
+new Vulkan ICD, pinned to the powervr.ko of gpu-prep 0.1.0-3. It was built
+with this PKGBUILD from a `profile-input.tar.gz` (sha256
+`2b7d80d47e72d09edf8d93b4ee740d8f5711fa8154cb7d255b562e0e068ae82d`), made from 3.12's input by rango-integration
+`ops/gpu/session-pkg/make-variant.py` (`--icd`, `--powervr-note`), which
+replaces the ICD and the powervr note in `payload/HOST-SHA256SUMS` and
+`payload/SHA256SUMS` and nothing else.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `7e3ca1c3b62d925ec8297f9402e10b2e6ac68208f41b068062ca9c5bbff9e5db` | DominicBoettger/mesa `rango/pvr-d120-icd-2` f802c16c, see below |
+| `Hyprland`, `lib/libgallium-26.2.4-arch1.1.4.omamobile4.so` | as in 3.12 | unchanged |
+
+`payload/HOST-SHA256SUMS` pins the loaded powervr build-id note
+`eb0f12a69515635a810f6e4fac48bcb5dad667d4ee93708942a91df7574420e6`, the powervr.ko of omamobile-rango-gpu-prep 0.1.0-3
+(linux-omamobile `rango-wip/gpu-reset-eio-2` 5f2b2d579); the other pins
+are those of 3.12.
+
+The ICD branch is the tested da2f752a (tag `rango-tested/pvr-d120-icd`)
+plus, in this order:
+1. 965512a2 "pvr/volcanic: drop draws without a bound graphics pipeline";
+2. dd426fce "pvr/volcanic: stop limiting vertex shaders to 32 input
+   dwords";
+3. d65ba568 "pco/volcanic: count coefficient registers by component";
+4. 9fc451c3 "pvr/volcanic: refuse pipelines whose sizes do not fit the
+   state fields";
+5. b213a182 "pvr/volcanic: refuse fragment shaders with more than 256
+   shared registers";
+6. 2ad82936 "pvr/winsys: report a refused job submission as a lost device"
+   (abb9151b on the test branch);
+7. f802c16c "pvr/volcanic: signal the points of a submit refused with a
+   lost device" (661cd194 on the test branch).
+On the device: 1 in hub run 20261208-gpu-guard-1 (session 3.23); 1-4 in
+20261208-gpu-vtxin-1 (3.26: Omaphone draws on PowerVR, screenshot within
+0.010 % of software); 6-7 in 20261208-gpu-icd-reset-2 (3.27: a guilty
+reset ends in VK_ERROR_DEVICE_LOST, the app closes). 5 changes nothing for
+shaders within its limit (drm-shim, all 21 GSK programs byte-identical).
+The fragment-job log of the test branch (60681e0c, 3d1b80a1) is not in it.
+The release package itself is qualified by hub run 20261208-gpu-release-1.
+
+Build recipe (as for the tested ICD, which it rebuilds byte for byte from
+da2f752a): `git archive` of the commit, built in the ALARM image
+`omamobile-alarm-build:c63e359338512874` (meson 1.12.1, gcc 16.1.1, llvm/clang 23.1.5) at the
+path `/out/d120-pvr-submit-timing` with
+`meson setup build source -Dbuildtype=release -Dprefix=/opt/pvr-volcanic
+-Dlibdir=lib -Dbuild-tests=false -Degl=disabled -Dgallium-drivers=
+-Dgbm=disabled -Dglx=disabled -Dllvm=enabled -Dplatforms=wayland
+-Dvideo-codecs= -Dvulkan-drivers=imagination` and
+`ninja -C build src/imagination/vulkan/libvulkan_powervr_mesa.so`.
+
+The package archive is `omamobile-rango-powervr-session-0.1.0-4-aarch64.pkg.tar.zst`
+(sha256 `e6fe9485528229c6817c4e4142ae87a998ed7f53c2ff02240e6db962911db04e`, SOURCE_DATE_EPOCH 1796694723,
+`.pkg.tar.zst`).
+
+## The tested 0.1.0-3.12 payload
 
 The installed package 0.1.0-3.12 was built with this PKGBUILD from a
 `profile-input.tar.gz` (sha256 `b7f447bc24d66693187d0bfe949afbdacac7be25c3de9d485ad38d69c0ccc474`)
@@ -21,15 +77,3 @@ The package archive was `omamobile-rango-powervr-session-0.1.0-3.12-aarch64.pkg.
 (sha256 `00a9712d890deb7cbbdc0c5f13fffa1c5cd00c5f625633a9147287f0d97f5600`).
 `test-profile.py` replays the scripts against a fake root and needs the
 three binaries in `payload/`.
-
-## Planned for the next release (above 0.1.0-3.24; oma-gpu, 2026-12-08)
-
-The next real release must sort above every test build (0.1.0-3.20 to
-3.24), for example 0.1.0-4. Its ICD takes, on top of the tested da2f752a:
-- DominicBoettger/mesa 965512a2 "pvr/volcanic: drop draws without a bound
-  graphics pipeline" (branch `rango-wip/pvr-null-pipeline-draw-2`), tested
-  in 0.1.0-3.23 by hub run 20261208-gpu-guard-1 (PASS: Omaphone on PowerVR
-  without its guilty geometry reset). Prose: rango-integration
-  GPU-SOURCE-MAP.md, "null-pipeline draw guard".
-Not yet decided: the 32-dword vertex-input limit (next ICD step) and the
-reset handling (kernel gpu-prep 2.7, run reset-fault-2).
