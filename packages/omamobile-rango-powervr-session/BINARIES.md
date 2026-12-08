@@ -8,7 +8,7 @@ rango-integration `ops/gpu/session-pkg/make-variant.py` (`--icd`,
 
 | Payload file | sha256 | Source |
 | --- | --- | --- |
-| `lib/libvulkan_powervr_mesa.so` | `a7312175d9891a80e3a1dc44c66e514df72883de6931ab4c346d5a6e0e394db1` | DominicBoettger/mesa `rango-wip/pvr-zls-fix-diag` 9ef91876 = `rango-wip/pvr-zls-fix` 830d2041 (the R-041 tip f802c16c, the corrected ISP_ZLSCTL load/store bit positions 7bf19fea, both aspects of a shared D24S8 stored together 830d2041) + the four rango-diag commits of 0.1.0-4.3's ICD, their bit names corrected |
+| `lib/libvulkan_powervr_mesa.so` | `a7312175d9891a80e3a1dc44c66e514df72883de6931ab4c346d5a6e0e394db1` | DominicBoettger/mesa `rango-wip/pvr-zls-fix-diag` 9ef91876 = `rango-wip/pvr-zls-fix` 830d2041 (the release ICD source f802c16c, without the R-041 sampler fix f1c29537; the corrected ISP_ZLSCTL load/store bit positions 7bf19fea, both aspects of a shared D24S8 stored together 830d2041) + the four rango-diag commits of 0.1.0-4.3's ICD, their bit names corrected |
 
 The ICD is built with the recipe below. The fix is the goal-2 candidate:
 the fields named bit 9 a depth store and bit 13 a stencil store, while
