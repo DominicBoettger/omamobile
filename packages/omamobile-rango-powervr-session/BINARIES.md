@@ -22,14 +22,16 @@ The package archive was `omamobile-rango-powervr-session-0.1.0-3.12-aarch64.pkg.
 `test-profile.py` replays the scripts against a fake root and needs the
 three binaries in `payload/`.
 
-## Planned for the next release (above 0.1.0-3.24; oma-gpu, 2026-12-08)
+## Planned for the next release (above 0.1.0-3.25; oma-gpu, 2026-12-08)
 
 The next real release must sort above every test build (0.1.0-3.20 to
-3.24), for example 0.1.0-4. Its ICD takes, on top of the tested da2f752a:
+3.25), for example 0.1.0-4. Its ICD takes, on top of the tested da2f752a:
 - DominicBoettger/mesa 965512a2 "pvr/volcanic: drop draws without a bound
   graphics pipeline" (branch `rango-wip/pvr-null-pipeline-draw-2`), tested
   in 0.1.0-3.23 by hub run 20261208-gpu-guard-1 (PASS: Omaphone on PowerVR
   without its guilty geometry reset). Prose: rango-integration
   GPU-SOURCE-MAP.md, "null-pipeline draw guard".
-Not yet decided: the 32-dword vertex-input limit (next ICD step) and the
-reset handling (kernel gpu-prep 2.7, run reset-fault-2).
+Not yet decided: the vertex-input limit and coefficient count (R-038,
+`rango-wip/pvr-vs-input-size` 248a5dcc, in test build 0.1.0-3.25 for hub
+bundle 20261208-gpu-vtxin-1, not yet run) and the reset handling (kernel
+gpu-prep 2.7, run reset-fault-2).
