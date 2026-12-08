@@ -20,7 +20,9 @@ tag `rango-normal-start`.
 2. **Running session.** If a graphical session is already running or
    stopping, it exits without starting another one.
 3. **PowerVR start.** Otherwise it logs `RANGO_AUTO_POWERVR` and starts the
-   profile with `OMAMOBILE_RANGO_NATIVE_120=0` (60 Hz).
+   profile with `OMAMOBILE_RANGO_NATIVE_120=1`: the panels' 120 Hz modes
+   (`rango-monitors.lua` in `omamobile-device-rango` grants them only to
+   the PowerVR profile; the software session stays at 60 Hz).
 4. **Display check.** `startup-display-witness.py` samples the panels' TE
    counters for up to 20 seconds, then logs its verdict:
    - `advancing`: the panel is counting frames;

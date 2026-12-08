@@ -79,7 +79,7 @@ cancel() {
 trap 'cancel 143' TERM
 trap 'cancel 129' HUP
 trap 'cancel 130' INT
-export OMAMOBILE_RANGO_NATIVE_120=0
+export OMAMOBILE_RANGO_NATIVE_120=1
 "$profile/start" "$@" <&0 &
 child=$!
 /usr/bin/python3 /usr/lib/omamobile/rango-autologin/startup-display-witness.py --launcher-pid "$child" &

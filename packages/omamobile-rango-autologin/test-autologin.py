@@ -83,6 +83,16 @@ class Launcher(unittest.TestCase):
                        "RANGO_AUTO_SOFTWARE_EARLY_EXIT_FALLBACK", "RANGO_AUTO_POWERVR"):
             self.assertIn(marker, self.text)
 
+    def test_powervr_start_asks_for_120_hz_and_the_fallback_does_not(self):
+        export = "export OMAMOBILE_RANGO_NATIVE_120=1\n"
+        self.assertEqual(self.text.count(export), 1)
+        self.assertNotIn("OMAMOBILE_RANGO_NATIVE_120=0", self.text)
+        start = self.text.index('"$profile/start"')
+        self.assertLess(self.text.index(export), start)
+        unset = self.text.index("unset OMAMOBILE_RANGO_NATIVE_120")
+        self.assertLess(start, unset)
+        self.assertLess(unset, self.text.rindex("exec /usr/bin/uwsm start -g -1 -e -D Hyprland hyprland.desktop"))
+
 
 class Packaging(unittest.TestCase):
     def test_paths_agree(self):

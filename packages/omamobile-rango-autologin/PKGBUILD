@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-autologin
 pkgver=0.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc='Rango automatic login that prefers the PowerVR session and falls back to software'
 arch=(any)
 url='https://github.com/derekross/omamobile'
