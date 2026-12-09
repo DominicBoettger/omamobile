@@ -38,6 +38,16 @@ After the first attempt of a boot, a failure is final for that boot. The
 tool neither retries nor unloads anything; reboot instead. Repeating a
 successful prepare only verifies.
 
+Building (0.1.0-3.1, test build for R-061 step B): as 0.1.0-3 below,
+except powervr.ko, which comes from linux-omamobile rango-wip/pvr-laguna-zls-1
+1c0d378ac: 5f2b2d579 plus two commits, f69cfbd23 (the background clear
+values on every Laguna fragment job) and 1c0d378ac (every linear
+depth/stencil format behind the quirk LGA3, 0x4c474133). Built with
+work/oma-gpu-build/kmod/build-powervr-ko.sh, which rebuilds 5f2b2d579 to
+feae56bd bit for bit:
+- powervr.ko, sha256 fc4cc64004517ab1e298ed63728cdfd56404805654add5314af847055943a997;
+  rango-gpu-prep pins it and its loaded build-id note (88fff506...).
+
 Building (0.1.0-3): clk-lga-gpu-pf-state.ko comes from the
 linux-omamobile tag rango-tested/gpu-d120-modules, powervr.ko from
 rango-wip/gpu-reset-eio-2 5f2b2d579 (that tag plus one commit: after a
