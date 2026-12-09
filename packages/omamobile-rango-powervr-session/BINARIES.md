@@ -1,5 +1,27 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Binaries of the 0.1.0-5.2 test payload
+# Binaries of the 0.1.0-5.4 test payload
+
+Test release 0.1.0-5.4 is the 0.1.0-5 payload (described below) with a
+new Vulkan ICD and nothing else changed. It is a test package for the hub
+run r040-fix-3, not a release. Against 0.1.0-5.2 (the r040-fix-2 package,
+described next) only the ICD differs. It was built with this PKGBUILD from
+a `profile-input.tar.gz` (sha256
+`78b020b97701757f584f99cff17bd270d0961a4c26d0ec46e8ba23e366034e82`), made from 0.1.0-5's input (5fe62032) by
+rango-integration `ops/gpu/session-pkg/make-variant.py --icd`. Against
+0.1.0-5's input only the ICD and its `payload/SHA256SUMS` line differ.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `08c90198ccf567d2aa30e532afba4b8050ab84a600f22075b0083f7f4fb4b8f9` | DominicBoettger/mesa `rango-wip/pvr-r040-2` 14d8a58c32a, see below |
+
+The ICD branch is 0.1.0-5.2's ICD source 52d3868d508 plus one commit:
+14d8a58c32a "pco: report Volcanic mip level counts, not the count minus
+one". IMAGE_WORD2 holds the level count minus one; the texture query
+returned the raw field, so `textureQueryLevels` read one level too few
+(r040-fix-2: probe 3/9). The ICD is built with the tested-ICD recipe
+below, from a `git archive` of 14d8a58c32a.
+
+## Binaries of the 0.1.0-5.2 test payload
 
 Test release 0.1.0-5.2 is the 0.1.0-5 payload (described below) with a
 new Vulkan ICD and nothing else changed. It is a test package for the hub
