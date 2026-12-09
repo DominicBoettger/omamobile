@@ -1,5 +1,29 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Binaries of the 0.1.0-5.4 test payload
+# Binaries of the 0.1.0-5.6 test payload
+
+Test release 0.1.0-5.6 is the 0.1.0-5 payload (described below) with a
+new Vulkan ICD and nothing else changed. It is a test package for the hub
+run r046-2, not a release. Against 0.1.0-5.4 (the r040-fix-3 package,
+described next) only the ICD differs. It was built with this PKGBUILD from
+a `profile-input.tar.gz` (sha256
+`2e7f7c575b9a90032cdadbe409a5f444e7d263461b5eeced08e9ca82dd086336`), made from 0.1.0-5's input (5fe62032) by
+rango-integration `ops/gpu/session-pkg/make-variant.py --icd`. Against
+0.1.0-5's input only the ICD and its `payload/SHA256SUMS` line differ.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `8c332c121eb57af39101e22be8c4f095ab9535b9bb1d28b47ace481be2b8f0f7` | DominicBoettger/mesa `rango-wip/pvr-r046-2` be49361ed6e, see below |
+
+The ICD branch is 0.1.0-5.4's ICD source 14d8a58c32a plus one commit:
+be49361ed6e "pvr/volcanic: bind compute images and samplers by texture
+state index" (the R-046 commit db9f35dde37 of the 0.1.0-5.3 package,
+moved onto 14d8a58c32a with the same patch). The compute path copied the
+descriptor set unchanged, so a compute shader that sampled, fetched or
+loaded an image used the low half of IMAGE_WORD0 as its image index. The
+ICD is built with the tested-ICD recipe below, from a `git archive` of
+be49361ed6e.
+
+## Binaries of the 0.1.0-5.4 test payload
 
 Test release 0.1.0-5.4 is the 0.1.0-5 payload (described below) with a
 new Vulkan ICD and nothing else changed. It is a test package for the hub
