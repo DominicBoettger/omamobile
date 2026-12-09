@@ -911,6 +911,11 @@ eq(L.drawerColumns(4, 1016, 0, 12), 4, "no screen known")
 eq(L.drawerColumns(4, 300, 480, 12), 4, "narrower than the screen")
 ' || fail "the drawer's columns on its side"
 fi
+# R-060: the open drawer holds the keyboard exclusively, the closed one none.
+grep -c 'WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None' \
+  plugins/omamobile.launcher/Launcher.qml >/dev/null || fail "the open drawer holds the keyboard (R-060)"
+! grep -n 'WlrKeyboardFocus.OnDemand' plugins/omamobile.launcher/Launcher.qml || fail "the drawer never falls back to on-demand focus (R-060)"
+pass "the open drawer holds the keyboard exclusively (R-060)"
 if [[ -n ${OMAMOBILE_LAUNCHER_RENDER:-} ]]; then
   bash test/launcher-render "$OMAMOBILE_LAUNCHER_RENDER" >/dev/null || fail "app drawer render"
 fi
