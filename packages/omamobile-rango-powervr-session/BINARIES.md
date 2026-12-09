@@ -4,7 +4,11 @@
 `run-gpu` no longer preloads `lib/libgallium-26.2.4-arch1.1.4.omamobile4.so`,
 the payload no longer carries it, and `run-unlayered` no longer sets the
 `RANGO_PVR_CACHED_UPLOAD_*` environment (it still clears inherited
-values). Why:
+values). Instead `run-unlayered --on` sets `RANGO_PVR_SESSION=1`, the
+marker on which device-rango's `rango-monitors.lua` selects the 120 Hz
+panel modes from 0.1.5-3 on (before, it keyed on
+`RANGO_PVR_CACHED_UPLOAD_ICD`); `PKGBUILD` therefore depends on
+`omamobile-device-rango>=0.1.5-3`. Why:
 - The carrier's 102 exports are all versioned
   `libgallium-26.2.4-arch1.1.4.omamobile4.so`. The system libEGL and GBM
   of Mesa 1:26.3.1 bind only `libgallium-26.3.1-arch1.3.so` versions. So
