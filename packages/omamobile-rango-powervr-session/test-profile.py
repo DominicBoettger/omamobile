@@ -40,9 +40,24 @@ with tempfile.TemporaryDirectory() as tmp:
         artifact = fixture(name, name)
         files.append(f"{digest(artifact)}  {artifact}")
     host_pins.write_text("\n".join(files) + "\n")
-    (profile / "SHA256SUMS").write_text(
-        "".join(f"{digest(p)}  {p.relative_to(profile)}\n"
-                for p in sorted(profile.rglob("*")) if p.is_file() and p.name != "SHA256SUMS"))
+    def seal():
+        (profile / "SHA256SUMS").write_text(
+            "".join(f"{digest(p)}  {p.relative_to(profile)}\n"
+                    for p in sorted(profile.rglob("*")) if p.is_file() and p.name != "SHA256SUMS"))
+
+    # The real gpu-check runs once below; elsewhere a stand-in answers for
+    # the driver: it accepts the found render node unless told to refuse.
+    real_check = (profile / "gpu-check").read_bytes()
+    refuse = root / "gpu-check-refuses"
+
+    def stand_in_check():
+        path = profile / "gpu-check"
+        path.write_text(f"#!/usr/bin/bash\n[[ $1 == {root}/dev/dri/renderD128 ]] || {{ echo \"node $1\"; exit 1; }}\n"
+                        f"[[ -f {refuse} ]] && {{ cat {refuse}; exit 1; }}\nexit 0\n")
+        path.chmod(0o755)
+        seal()
+
+    stand_in_check()
 
     for name, value in {
         "laguna_color_render": "Y", "laguna_test_d24s8": "Y",
@@ -89,8 +104,29 @@ with tempfile.TemporaryDirectory() as tmp:
     fail = subprocess.run([profile / "start"], capture_output=True, text=True)
     assert fail.returncode == 1 and not fail.stdout and "Select Omarchy" in fail.stderr
     fixture("sys/module/powervr/parameters/laguna_demand_khz", "1094000")
-    fixture("sys/module/powervr/notes/.note.gnu.build-id", "changed loaded module")
-    fail = subprocess.run([profile / "start"], capture_output=True, text=True)
-    assert fail.returncode == 1 and not fail.stdout and "differs from the canary pin" in fail.stderr
 
-print("PASS SDDM/UWSM argv, stock watchdog, Vulkan shell scope, GPU role checks and fail-closed pins")
+    def refused(reason):
+        fail = subprocess.run([profile / "start"], capture_output=True, text=True)
+        assert fail.returncode == 1 and not fail.stdout and reason in fail.stderr, fail.stderr
+        assert "Select Omarchy" in fail.stderr
+
+    # Any module build passes that the driver check accepts: no build pins.
+    for name in ("sys/kernel/notes", "sys/module/powervr/notes/.note.gnu.build-id",
+                 "sys/module/clk_lga_gpu_pf_state/notes/.note.gnu.build-id"):
+        fixture(name, "another build")
+    assert subprocess.check_output([dev], text=True).strip() == str(root / "dev/dri/card0")
+    # The driver check's reason reaches the fallback message.
+    refuse.write_text("the GPU driver does not report the Laguna quirk LGA1 (geometry shared registers)\n")
+    refused("Omarchy PowerVR: the GPU driver does not report the Laguna quirk LGA1")
+    refuse.unlink()
+    # The real gpu-check: a render node that is not a powervr device
+    # (here /dev/null) does not answer the queries and falls back.
+    (profile / "gpu-check").write_bytes(real_check)
+    seal()
+    refused("the render node does not answer the powervr queries")
+    stand_in_check()
+    # The desktop libraries stay pinned.
+    fixture("usr/lib/libaquamarine.so.0.16.0", "changed library")
+    refused("a desktop library differs from the canary pin")
+
+print("PASS SDDM/UWSM argv, stock watchdog, Vulkan shell scope, GPU role checks, functional GPU driver check and fail-closed pins")

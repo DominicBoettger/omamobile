@@ -9,9 +9,14 @@ autologin; verify the existing autologin Session still names the software
 entry if autologin is in use.
 
 Prerequisites are the separately staged guarded d120 kernel and the
-qualified loaded PowerVR/PFSM pair. The preflight pins the running
-kernel and loaded module build notes, stock EGL/GBM/DRI and Aquamarine,
-private payload, dc9x00/PowerVR device roles and Laguna options.
+qualified loaded PowerVR/PFSM pair. The preflight pins stock EGL/GBM/DRI
+and Aquamarine and the private payload, and checks the dc9x00/PowerVR
+device roles and Laguna options. It checks the GPU driver by what it does,
+not by its build: `gpu-check` asks the PowerVR render node (read-only
+DRM_IOCTL_VERSION and DRM_IOCTL_PVR_DEV_QUERY) for the powervr UAPI 1.1 or
+a later 1.x, the Rango BVNC 71.2.2448.1212, the Laguna quirks LGA1 and
+LGA2, and must-have quirks the payload ICD supports. Any module that
+passes qualifies, whether gpu-prep or the kernel package loaded it.
 The Guard and boot image remain checked through the existing guarded
 boot path. The profile does not bind or load drivers or write a frequency
 minimum. A failed gate returns to SDDM before starting a compositor.

@@ -8,7 +8,11 @@ fail() {
 }
 
 (cd "$profile" && sha256sum --quiet -c SHA256SUMS) || fail 'profile payload differs from the package pin'
-sha256sum --quiet -c "$profile/HOST-SHA256SUMS" || fail 'kernel, GPU module or desktop library differs from the canary pin'
+# The payload's Hyprland and libgallium are built against these desktop
+# libraries; Mesa's frontends and libgallium share a private interface
+# that only one exact build has. The GPU module is checked by what it does
+# (gpu-check below), not by its build.
+sha256sum --quiet -c "$profile/HOST-SHA256SUMS" || fail 'a desktop library differs from the canary pin'
 [[ $(readlink -f /usr/lib/libaquamarine.so.15) == /usr/lib/libaquamarine.so.0.16.0 ]] ||
     fail 'the active Aquamarine SONAME points to a different file'
 [[ $(readlink -f /usr/lib/dri/zink_dri.so) == /usr/lib/dri/libdril_dri.so ]] ||
@@ -38,6 +42,7 @@ for render in /sys/class/drm/renderD*; do
     [[ -c /dev/dri/${render##*/} ]] || continue
     driver=$(readlink -f "$render/device/driver" || :)
     if [[ ${driver##*/} == powervr ]]; then
+        reason=$("$profile/gpu-check" "/dev/dri/${render##*/}") || fail "${reason:-the GPU check failed}"
         printf '%s\n' "$kms"
         exit 0
     fi

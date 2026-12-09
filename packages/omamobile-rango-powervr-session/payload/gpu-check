@@ -1,0 +1,151 @@
+#!/usr/bin/python3 -I
+"""Check that a render node offers what this payload's Vulkan ICD needs.
+
+Usage: gpu-check /dev/dri/renderDN
+
+Asks the kernel driver behind the node, read-only (DRM_IOCTL_VERSION and
+DRM_IOCTL_PVR_DEV_QUERY; no context, no buffer):
+- the driver is powervr with UAPI major 1, minor 1 or later (1.1 adds the
+  firmware-info query the ICD uses);
+- the GPU is the Rango DXT-48-1536 (BVNC 71.2.2448.1212);
+- it reports the Laguna quirks LGA1 (the geometry shared-register stream
+  contract) and LGA2 (the D24S8 forms): without them the ICD starts but
+  does not render Volcanic correctly;
+- every quirk it marks as must-have is one the ICD supports.
+
+This is a functional check: it does not care which package the module
+came from. Exits 0 silently if all holds, else prints the first reason on
+stdout and exits 1.
+"""
+import ctypes
+import fcntl
+import os
+import sys
+
+DRIVER = "powervr"
+UAPI_MAJOR, UAPI_MINOR = 1, 1
+BVNC = (71, 2, 2448, 1212)
+LGA1, LGA2 = 0x4C474131, 0x4C474132
+# The quirks the payload ICD supports: PVR_QUIRKS in
+# src/imagination/vulkan/winsys/powervr/pvr_drm.c, plus LGA1, which it
+# handles itself. Keep in step with the ICD in this payload.
+ICD_QUIRKS = frozenset((48545, 49927, 51764, 62269, 65104, 69700, 74812, 77899, LGA1))
+
+GPU_INFO_GET, QUIRKS_GET = 0, 2
+
+
+def iowr(nr, size):
+    return (3 << 30) | (size << 16) | (ord("d") << 8) | nr
+
+
+class DrmVersion(ctypes.Structure):
+    _fields_ = [("major", ctypes.c_int), ("minor", ctypes.c_int), ("patchlevel", ctypes.c_int),
+                ("name_len", ctypes.c_size_t), ("name", ctypes.c_void_p),
+                ("date_len", ctypes.c_size_t), ("date", ctypes.c_void_p),
+                ("desc_len", ctypes.c_size_t), ("desc", ctypes.c_void_p)]
+
+
+class DevQueryArgs(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_uint32), ("size", ctypes.c_uint32), ("pointer", ctypes.c_uint64)]
+
+
+class GpuInfo(ctypes.Structure):
+    _fields_ = [("gpu_id", ctypes.c_uint64), ("num_phantoms", ctypes.c_uint32),
+                ("padding", ctypes.c_uint32)]
+
+
+class Quirks(ctypes.Structure):
+    _fields_ = [("quirks", ctypes.c_uint64), ("count", ctypes.c_uint16),
+                ("musthave_count", ctypes.c_uint16), ("padding", ctypes.c_uint32)]
+
+
+DRM_IOCTL_VERSION = iowr(0x00, ctypes.sizeof(DrmVersion))
+DRM_IOCTL_PVR_DEV_QUERY = iowr(0x40, ctypes.sizeof(DevQueryArgs))
+
+
+class Refused(Exception):
+    pass
+
+
+def query(fd):
+    """Read the driver's identity, GPU id and quirk lists from fd."""
+    name = ctypes.create_string_buffer(64)
+    version = DrmVersion(name_len=len(name), name=ctypes.addressof(name))
+    fcntl.ioctl(fd, DRM_IOCTL_VERSION, version)
+    if version.name_len > len(name):
+        raise Refused("the render node's driver name is too long")
+
+    def dev_query(kind, obj):
+        args = DevQueryArgs(type=kind, size=ctypes.sizeof(obj), pointer=ctypes.addressof(obj))
+        fcntl.ioctl(fd, DRM_IOCTL_PVR_DEV_QUERY, args)
+
+    gpu = GpuInfo()
+    dev_query(GPU_INFO_GET, gpu)
+    # Two calls on one struct, as the ICD does (pvr_drm_override_quirks):
+    # the first returns the counts, the second fills the list.
+    lists = Quirks()
+    dev_query(QUIRKS_GET, lists)
+    capacity = lists.count
+    array = (ctypes.c_uint32 * max(capacity, 1))()
+    if capacity:
+        lists.quirks = ctypes.addressof(array)
+        dev_query(QUIRKS_GET, lists)
+    if lists.count > capacity or lists.musthave_count > lists.count:
+        raise Refused("the GPU driver returned an inconsistent quirk list")
+    quirks = list(array[:lists.count])
+    return {
+        "name": name.raw[:version.name_len].decode("ascii", "replace"),
+        "version": (version.major, version.minor, version.patchlevel),
+        "gpu_id": gpu.gpu_id,
+        "quirks": quirks,
+        "musthave": quirks[:lists.musthave_count],
+    }
+
+
+def verdict(info):
+    """Return the first reason the driver does not fit, or None."""
+    if info["name"] != DRIVER:
+        return f"the render node's driver is {info['name']!r}, not {DRIVER}"
+    major, minor, _ = info["version"]
+    if major != UAPI_MAJOR or minor < UAPI_MINOR:
+        return f"the powervr UAPI is {major}.{minor}, the ICD needs {UAPI_MAJOR}.{UAPI_MINOR} or a later 1.x"
+    gpu_id = info["gpu_id"]
+    bvnc = tuple((gpu_id >> shift) & 0xFFFF for shift in (48, 32, 16, 0))
+    if bvnc != BVNC:
+        return "the GPU is {}, not the Rango GPU {}".format(
+            ".".join(map(str, bvnc)), ".".join(map(str, BVNC)))
+    for quirk, label in ((LGA1, "LGA1 (geometry shared registers)"), (LGA2, "LGA2 (D24S8)")):
+        if quirk not in info["quirks"]:
+            return f"the GPU driver does not report the Laguna quirk {label}"
+    unknown = [q for q in info["musthave"] if q not in ICD_QUIRKS]
+    if unknown:
+        return "the GPU driver requires quirks the ICD does not support: " + ", ".join(
+            f"{q:#x}" for q in unknown)
+    return None
+
+
+def main(argv):
+    if len(argv) != 2:
+        print("usage: gpu-check /dev/dri/renderDN")
+        return 1
+    try:
+        fd = os.open(argv[1], os.O_RDWR | os.O_CLOEXEC | os.O_NOCTTY)
+    except OSError as exc:
+        print(f"the render node cannot be opened ({exc.strerror})")
+        return 1
+    try:
+        reason = verdict(query(fd))
+    except OSError as exc:
+        reason = f"the render node does not answer the powervr queries ({exc.strerror})"
+    except Refused as exc:
+        reason = str(exc)
+    finally:
+        os.close(fd)
+    if reason:
+        print(reason)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
