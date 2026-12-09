@@ -11,6 +11,22 @@ phone (system Mesa 1:26.2.4-1.4, same soname) and was part of every
 qualification of 0.1.0-5. `PKGBUILD` depends on
 `omamobile-device-rango>=0.1.5-3` so both are installed together.
 
+`run-session` aligns the systemd --user activation environment
+with the session before it starts the compositor (R-055). The user
+manager outlives a session, and the software session's
+`laguna-hyprland-session` imports its values (`LIBGL_ALWAYS_SOFTWARE`,
+`GBM_ALWAYS_SOFTWARE`, `MESA_LOADER_DRIVER_OVERRIDE`, `QT_QUICK_BACKEND`,
+`EGL_PLATFORM=gbm`, ...) there. So after a switch, D-Bus and systemd
+activated apps (Nautilus, Loupe, the portals) started with a mix of both
+sessions. It unsets the software values and imports this session's
+renderer variables, as `sync_activation_env` does in its pvr-volcanic
+mode, with `EGL_PLATFORM=gbm` as the compositor has it: this release
+keeps that export, because without it EGL clients (the shell among them)
+reach OpenGL through Zink on Volcanic, the goal-2 fault (R-056 waits for
+goal 2; release-3 attempt 2). A standalone D-Bus daemon gets the same through
+`dbus-update-activation-environment`. The way back is the software
+session's own sync (device-rango, which also clears `QSG_RHI_BACKEND`).
+
 # Binaries of the 0.1.0-5 payload
 
 Release 0.1.0-5 is the 0.1.0-4 payload (described below) with a new
