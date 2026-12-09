@@ -1,5 +1,28 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Binaries of the 0.1.0-5.4 test payload
+# Binaries of the 0.1.0-5.5 test payload
+
+Test release 0.1.0-5.5 is the 0.1.0-5 payload (described below) with a
+new Vulkan ICD and nothing else changed. It is a test package for the hub
+run r054-1, not a release. Against 0.1.0-5.4 (the r040-fix-3 package,
+described next) only the ICD differs. It was built with this PKGBUILD from
+a `profile-input.tar.gz` (sha256
+`4962766a99fef8c5cacf749c0fef30a7cb0a7f1313aa281c396836e95247f343`), made from 0.1.0-5's input (5fe62032) by
+rango-integration `ops/gpu/session-pkg/make-variant.py --icd`. Against
+0.1.0-5's input only the ICD and its `payload/SHA256SUMS` line differ.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `abbef5afe12ba2f9363361f4f916e33d518322cef91b0f9a666a43d92840f09d` | DominicBoettger/mesa `rango-wip/pvr-r054-2` 54bc6393c79, see below |
+
+The ICD branch is 0.1.0-5.4's ICD source 14d8a58c32a plus one commit:
+54bc6393c79 "pco: fetch texels through the point sampler, also for
+combined samplers". A texel fetch (`texelFetch`, OpImageFetch) on a
+combined image/sampler ran through that sampler's state, so a LINEAR
+sampler averaged neighbouring texels (R-054). The fetch now always uses
+the point sampler. The ICD is built with the tested-ICD recipe below,
+from a `git archive` of 54bc6393c79.
+
+## Binaries of the 0.1.0-5.4 test payload
 
 Test release 0.1.0-5.4 is the 0.1.0-5 payload (described below) with a
 new Vulkan ICD and nothing else changed. It is a test package for the hub
