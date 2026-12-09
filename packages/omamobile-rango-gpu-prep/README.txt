@@ -56,6 +56,19 @@ the tag rebuilds to 0891ed12 bit for bit):
 Put them in prebuilt/modules/ next to the PKGBUILD; prepare() checks both
 digests.
 
+Building (0.1.0-4.2): 0.1.0-4.1 (the boot preparation below) with the
+powervr.ko of the RT-stall test build 0.1.0-3.3. As 0.1.0-3, except
+powervr.ko, which comes from linux-omamobile rango-wip/pvr-mmu-cached-pt-1
+2f39c0bbf: 5f2b2d579 plus two commits, 21843f6ee (the MMU page tables are
+written through the cached linear map and cleaned per table with
+dma_sync, instead of a write-combined vmap read uncached per page; the
+removal cascade now syncs the parent entries it clears) and 2f39c0bbf
+(new buffer objects are no longer cleaned and zeroed a second time).
+Built twice with work/oma-gpu-build/kmod/build-powervr-ko.sh to the same
+file, which in the same setup rebuilds 1c0d378ac to fc4cc640:
+- powervr.ko, sha256 73b1188c53c79b156ec75041ff1fa84e54470ed2b7844db670a029fb7a66b550;
+  rango-gpu-prep pins it and its loaded build-id note (27a952bf...).
+
 Boot preparation (0.1.0-4)
 --------------------------
 rango-gpu-boot-prepare.service runs before the display manager and only
