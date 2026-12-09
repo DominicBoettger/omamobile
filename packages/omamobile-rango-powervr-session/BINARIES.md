@@ -1,5 +1,27 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Binaries of the 0.1.0-5.6 test payload
+# Binaries of the 0.1.0-5.7 test payload
+
+Test release 0.1.0-5.7 is the 0.1.0-5 payload (described below) with a
+new Vulkan ICD and nothing else changed. It is a test package for the hub
+run r046-3, not a release. Against 0.1.0-5.6 (the r046-2 package,
+described next) only the ICD differs. It was built with this PKGBUILD from
+a `profile-input.tar.gz` (sha256
+`6fa7566a2ed69522e717d927cbd2681d176bc61cad53efccd7ac205c558d224b`), made from 0.1.0-5's input (5fe62032) by
+rango-integration `ops/gpu/session-pkg/make-variant.py --icd`. Against
+0.1.0-5's input only the ICD and its `payload/SHA256SUMS` line differ.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `44c7ba6ffe030545d71dd4c842181dbf7569b7c121dcddbf44d41910a46654b1` | DominicBoettger/mesa `rango-wip/pvr-r046-3` 93a9aeb82e5, see below |
+
+The ICD branch is 0.1.0-5.6's ICD source be49361ed6e plus one commit:
+93a9aeb82e5 "pco/volcanic: pack and unpack every channel in compute
+shaders too" (R-063). The Volcanic encoder forced the channel count of a
+compute pack or unpack to one, so a compute packUnorm4x8 packed only its
+first channel. Graphics shaders do not change. The ICD is built with the
+tested-ICD recipe below, from a `git archive` of 93a9aeb82e5.
+
+## Binaries of the 0.1.0-5.6 test payload
 
 Test release 0.1.0-5.6 is the 0.1.0-5 payload (described below) with a
 new Vulkan ICD and nothing else changed. It is a test package for the hub
