@@ -1,5 +1,30 @@
 <!-- SPDX-License-Identifier: MIT -->
-# Binaries of the 0.1.0-5.5 test payload
+# Binaries of the 0.1.0-5.8 test payload
+
+Test release 0.1.0-5.8 is the 0.1.0-5 payload (described below) with a
+new Vulkan ICD and nothing else changed. It is a test package for the hub
+run r064-1, a diagnostic, not a release. Against 0.1.0-5.5 (the r054-1
+package, described next) only the ICD differs. It was built with this
+PKGBUILD from a `profile-input.tar.gz` (sha256
+`694543b8efd03de74192b52c808f7edf8f8d18efc2f2f8482614fc44760e3593`), made from 0.1.0-5's input (5fe62032) by
+rango-integration `ops/gpu/session-pkg/make-variant.py --icd`. Against
+0.1.0-5's input only the ICD and its `payload/SHA256SUMS` line differ.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `lib/libvulkan_powervr_mesa.so` | `721716c4e94ee2aba56a30f1101614559420e8c5947c67ad804501e573ee320f` | DominicBoettger/mesa `rango-wip/pvr-r064-1` bceb51f4fb3, see below |
+
+The ICD branch is 0.1.0-5.5's ICD source 54bc6393c79 plus three commits
+for R-064: a9f79bea911 "pco: lower texture projectors in NIR on
+Volcanic", 1464f1e5f9c "pco/volcanic: W2[14] of a sample is its array
+flag" and bceb51f4fb3 "pco: sample array textures in hardware on
+Volcanic". A sample of an array texture read layer 0; it now passes the
+layer as a sample coordinate with the array flag set. The layer is not
+clamped yet (no layer count in the Volcanic texture state of a LINEAR
+image), so this ICD is for the diagnostic run only. The ICD is built
+with the tested-ICD recipe below, from a `git archive` of bceb51f4fb3.
+
+## Binaries of the 0.1.0-5.5 test payload
 
 Test release 0.1.0-5.5 is the 0.1.0-5 payload (described below) with a
 new Vulkan ICD and nothing else changed. It is a test package for the hub
