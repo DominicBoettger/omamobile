@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: MIT -->
-# The session marker (prepared for the release after 0.1.0-5)
+# The session marker (from 0.1.0-6)
 
 `run-unlayered --on` (run-gpu's mode) also exports `RANGO_PVR_SESSION=1`
 and clears an inherited value. device-rango's `rango-monitors.lua`
@@ -33,7 +33,50 @@ mode. A standalone D-Bus daemon gets the same through
 `dbus-update-activation-environment`. The way back is the software
 session's own sync (device-rango, which also clears `QSG_RHI_BACKEND`).
 
-# Binaries of the 0.1.0-5 payload
+# Binaries of the 0.1.0-6 payload
+
+Release 0.1.0-6 is the 0.1.0-5 payload with the session marker above
+(`run-session` and `run-unlayered` of this repository) and a new Vulkan
+ICD. Everything else is unchanged, including the pin to the powervr.ko of
+gpu-prep 0.1.0-3. It was built with this PKGBUILD from a
+`profile-input.tar.gz` (sha256
+`9cc280d0c33f69b05aed66c5a0e8a104feaf1ab88a73ae246c81836a38723ba1`), made by rango-integration
+`ops/gpu/session-pkg/make-variant.py` from 0.1.0-5's input (`5fe62032…`)
+with `--icd`, `--run-session` and `--payload run-unlayered=`.
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `run-session` | `eece3f30c2a559efe8a060d45f08fca0be25bd5ab193842f9aba1290b48d416a` | this repository, `payload/run-session` |
+| `run-unlayered` | `db0f86540972b8e059d01b88795099fa59d281d76c2ebf95e71c8b3e3b7b891e` | this repository, `payload/run-unlayered` |
+| `lib/libvulkan_powervr_mesa.so` | `35c3f52300ceee7d3bfc98607a914ea10e1f1de9ae3e18621d5784333194ad06` | DominicBoettger/mesa `rango-wip/pvr-release-6-candidate` 6737e1d86af, see below |
+
+The ICD branch is 0.1.0-5's ICD source 8b44a70e plus, in this order:
+1. 75605879ea6, 52d3868d508, 14d8a58c32a: texture and image queries
+   read the Volcanic image state; mip level counts (R-046; hub runs
+   r040-fix-1/-2, r046-3 PASS);
+2. 54bc6393c79 "pco: fetch texels through the point sampler, also for
+   combined samplers" (R-054);
+3. e74ef6082fa "pvr/volcanic: bind compute images and samplers by
+   texture state index" and 8484cb63e7e "pco/volcanic: pack and unpack
+   every channel in compute shaders too" (R-040, R-063; r046-3 PASS);
+4. e0e601acf00, 2e1d6c7e030: vkDestroyDevice releases device memory and
+   buffer objects the application leaked, with one warning line each
+   (R-049);
+5. 8a3b454e80b, 3fd49a57709, e625d303b50, 6737e1d86af: Laguna
+   depth/stencil forms: tile memory when no ZLS is needed, a warning line
+   that names a form Laguna cannot pack before the device is lost, X8D24
+   packed as a shared D24S8, the SPM colour path for any depth/stencil
+   attachment (R-061). Hub run r061-1: the warning line names
+   Chromium's form (S8_UINT, 4x, stencil store) before the device is
+   lost; D24S8 1x is checked on the device in release-3.
+
+Offline, the ICD matches 0.1.0-5's PCO output for every release shader
+except the fixed ones (rango-integration ops/gpu r049 PCO compare,
+PASS), and GTK's GSK renders the same 40 of 40 scenes. It is built with
+the tested-ICD recipe below, from a `git archive` of 6737e1d86af, and
+carries no diagnostics.
+
+## Binaries of the 0.1.0-5 payload
 
 Release 0.1.0-5 is the 0.1.0-4 payload (described below) with a new
 Vulkan ICD and `QSG_RHI_BACKEND=vulkan` exported by `run-session`, so Qt
