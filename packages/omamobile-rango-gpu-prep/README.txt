@@ -56,6 +56,14 @@ the tag rebuilds to 0891ed12 bit for bit):
 Put them in prebuilt/modules/ next to the PKGBUILD; prepare() checks both
 digests.
 
+Building (0.1.0-4.7, test build): 0.1.0-4.2 with a powervr.ko that has
+only the second of 0.1.0-3.3's two commits, to bisect the soak fault
+(R-048). linux-omamobile rango-wip/pvr-no-rezero-only ea8dd9608:
+5f2b2d579 plus 2f39c0bbf cherry-picked (new buffer objects are not
+zeroed a second time). Built twice with ops/kernel/build-powervr-ko.sh
+(hub) to the same powervr.ko 76badf19; loaded build-id note 4a48f644.
+Boot helper and unit as in 0.1.0-4.2.
+
 Building (0.1.0-4.2): 0.1.0-4.1 (the boot preparation below) with the
 powervr.ko of the RT-stall test build 0.1.0-3.3. As 0.1.0-3, except
 powervr.ko, which comes from linux-omamobile rango-wip/pvr-mmu-cached-pt-1
