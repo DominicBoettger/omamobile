@@ -67,4 +67,15 @@ file, which in the same setup rebuilds 1c0d378ac to fc4cc640:
 - powervr.ko, sha256 73b1188c53c79b156ec75041ff1fa84e54470ed2b7844db670a029fb7a66b550;
   rango-gpu-prep pins it and its loaded build-id note (27a952bf...).
 
+Building (0.1.0-3.4, shared test module for xfer-1, r061-b1 and Chromium):
+as 0.1.0-3.3, except powervr.ko, which comes from linux-omamobile
+rango-wip/pvr-laguna-3.4 2a992d719: 2f39c0bbf plus the six Laguna commits
+of rango-wip/pvr-laguna-zls-1 (f69cfbd23 background clear values, LGA3
+depth/stencil formats, LGA4 colour attachments, LGA5 multisampling, the
+depth-only bit with LGA4, LGA6 TDM transfer jobs), each applied unchanged.
+The new paths only run when the ICD sees the quirks it asks for.
+Built twice with ops/kernel/build-powervr-ko.sh (hub) to the same file:
+- powervr.ko, sha256 064d438e22e3f15d3dcf0414aec337f1eb8bd52e85b304e03b9d33ceaa4bfaf0;
+  rango-gpu-prep pins it and its loaded build-id note (4c5e4b2b...).
+
 Tests: python3 -B test-gpu-prep.py (mocked hardware and kernel).
