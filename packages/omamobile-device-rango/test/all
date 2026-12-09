@@ -273,7 +273,9 @@ grep -qx 'LAGUNA_RENDER_MODE=llvmpipe' <<< "$out"
 mv "$tmp/dev/dri/hidden_render" "$tmp/dev/dri/renderD128"
 
 # 6. Switching from seeded pvr-volcanic to llvmpipe clears VK/PVR vars in both
-#    launcher and systemd user-manager env.
+#    launcher and systemd user-manager env, and the PowerVR session's Qt Quick
+#    backend (omamobile-rango-powervr-session imports QSG_RHI_BACKEND, R-055).
+printf 'QSG_RHI_BACKEND=vulkan\n' >> "$tmp/systemd.env"
 out=$(run_full_dry llvmpipe "$tmp/icd/good.json" \
   GALLIUM_DRIVER=zink \
   PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=1 \
@@ -291,6 +293,7 @@ assert_absent '^VK_DRIVER_FILES=' "$sys_env"
 assert_absent '^VK_ICD_FILENAMES=' "$sys_env"
 assert_absent '^PVR_I_WANT_A_BROKEN_VULKAN_DRIVER=' "$sys_env"
 assert_absent '^LAGUNA_PVR_ICD=' "$sys_env"
+assert_absent '^QSG_RHI_BACKEND=' "$sys_env"
 
 # 7. Switching from seeded pvr-volcanic to native-dri clears BOTH zink/VK and software vars.
 : > "$tmp/usr/lib/dri/powervr_dri.so"
