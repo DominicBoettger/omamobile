@@ -1,7 +1,8 @@
 -- SPDX-License-Identifier: MIT
-local function run(icd, native_120, lid, cover, inner)
+local function run(icd, native_120, lid, cover, inner, session)
   local monitors, bindings = {}, {}
-  local profile = { RANGO_PVR_CACHED_UPLOAD_ICD = icd, OMAMOBILE_RANGO_NATIVE_120 = native_120 }
+  local profile = { RANGO_PVR_CACHED_UPLOAD_ICD = icd, OMAMOBILE_RANGO_NATIVE_120 = native_120,
+    RANGO_PVR_SESSION = session }
   local env = {
     tostring = tostring,
     os = {
@@ -52,4 +53,10 @@ run(signed_icd, nil, "closed", "1080x2364@120", "2152x2076@120")
 run(signed_icd, "0", "open", "preferred", "preferred")
 run(nil, nil, "open", "preferred", "preferred")
 run("/other/libvulkan.so", nil, "open", "preferred", "preferred")
-print("ok - native modes for the pinned profile, existing fold order and software fallback")
+-- The session marker of run-unlayered --on (session 0.1.0-6 and later)
+run(nil, nil, "open", "1080x2364@120", "2152x2076@120", "1")
+run(nil, nil, "closed", "1080x2364@120", "2152x2076@120", "1")
+run(nil, "0", "open", "preferred", "preferred", "1")
+run(nil, nil, "open", "preferred", "preferred", "0")
+run(nil, nil, "open", "preferred", "preferred", "")
+print("ok - native modes for the session marker or the pinned profile, existing fold order and software fallback")

@@ -14,11 +14,15 @@ hl.unbind("switch:on:Apple SMC power/lid events")
 hl.unbind("switch:off:Apple SMC power/lid events")
 
 local active_panel = nil
--- The signed PowerVR session pins this private ICD. Only that session
--- gets explicit 120 Hz modes for the two panels managed here.
-local native_120 = os.getenv("OMAMOBILE_RANGO_NATIVE_120") ~= "0" and
+-- Only the signed PowerVR session gets explicit 120 Hz modes for the two
+-- panels managed here. Its compositor wrapper (run-unlayered --on) marks
+-- it with RANGO_PVR_SESSION=1. Session packages up to 0.1.0-5 marked it
+-- only by pinning the private ICD through RANGO_PVR_CACHED_UPLOAD_ICD;
+-- that is accepted as well until they are gone.
+local pvr_session = os.getenv("RANGO_PVR_SESSION") == "1" or
   os.getenv("RANGO_PVR_CACHED_UPLOAD_ICD") ==
     "/usr/lib/omamobile/rango-powervr-session/lib/libvulkan_powervr_mesa.so"
+local native_120 = os.getenv("OMAMOBILE_RANGO_NATIVE_120") ~= "0" and pvr_session
 local cover_mode = native_120 and "1080x2364@120" or "preferred"
 local inner_mode = native_120 and "2152x2076@120" or "preferred"
 
