@@ -4,7 +4,7 @@ pkgrel=5
 pkgdesc='Opt-in PowerVR SDDM session for the pinned Rango d120 stack'
 arch=(aarch64)
 license=(BSD-3-Clause MIT)
-depends=(bash coreutils hyprland uwsm mesa omamobile-omarchy omamobile-device-rango)
+depends=(bash coreutils hyprland uwsm mesa omamobile-omarchy 'omamobile-device-rango>=0.1.5-3')
 options=(!strip !debug)
 source=(profile-input.tar.gz)
 sha256sums=(5fe62032969024f9b893886a48186d738f2dae0e6c451ba7790a8949deb6ecb1)

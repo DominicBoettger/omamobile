@@ -1,4 +1,16 @@
 <!-- SPDX-License-Identifier: MIT -->
+# The session marker (prepared for the release after 0.1.0-5)
+
+`run-unlayered --on` (run-gpu's mode) also exports `RANGO_PVR_SESSION=1`
+and clears an inherited value. device-rango's `rango-monitors.lua`
+selects the 120 Hz panel modes on that marker from 0.1.5-3 on; before, it
+keyed only on `RANGO_PVR_CACHED_UPLOAD_ICD`, the variable of the Zink
+carrier's cached-upload bridge. The preload, the carrier and the
+cached-upload environment are unchanged: the carrier is active on the
+phone (system Mesa 1:26.2.4-1.4, same soname) and was part of every
+qualification of 0.1.0-5. `PKGBUILD` depends on
+`omamobile-device-rango>=0.1.5-3` so both are installed together.
+
 # Binaries of the 0.1.0-5 payload
 
 Release 0.1.0-5 is the 0.1.0-4 payload (described below) with a new
