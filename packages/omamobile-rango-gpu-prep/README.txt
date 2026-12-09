@@ -38,6 +38,18 @@ After the first attempt of a boot, a failure is final for that boot. The
 tool neither retries nor unloads anything; reboot instead. Repeating a
 successful prepare only verifies.
 
+Building (0.1.0-3.2, test build for the TDM transfers): as 0.1.0-3.1,
+except powervr.ko, which comes from linux-omamobile
+rango-wip/pvr-laguna-zls-1 a55f04a32: 1c0d378ac plus four commits behind
+quirks the release ICD does not use: 5af863690 (colour attachments,
+LGA4), 33f8da7ae (multisampling, LGA5), 74414ac66 (the depth-only render
+bit with LGA4) and a55f04a32 (transfer jobs as TDM commands, LGA6; without
+LGA6 a Laguna device now refuses transfer jobs). Built twice with
+work/oma-gpu-build/kmod/build-powervr-ko.sh to the same file, which in the
+same setup rebuilds 1c0d378ac to fc4cc640:
+- powervr.ko, sha256 f465e5d11d28717a7758af9970d3661426bcbfa9e8d298e4004bd3c5be0e7ca5;
+  rango-gpu-prep pins it and its loaded build-id note (9213484b...).
+
 Building (0.1.0-3.1, test build for R-061 step B): as 0.1.0-3 below,
 except powervr.ko, which comes from linux-omamobile rango-wip/pvr-laguna-zls-1
 1c0d378ac: 5f2b2d579 plus two commits, f69cfbd23 (the background clear
