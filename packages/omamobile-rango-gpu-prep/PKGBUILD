@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-gpu-prep
 pkgver=0.1.0
-pkgrel=4.2
+pkgrel=4.5
 pkgdesc='Prepare the pinned PowerVR drivers on guarded Rango d120 (by hand, or at boot when PowerVR is the default)'
 arch=(aarch64)
 url='https://github.com/freesilicon/omamobile'
@@ -12,7 +12,8 @@ options=(!strip !debug)
 # The PFSM module comes from the linux-omamobile tag
 # rango-tested/gpu-d120-modules, powervr.ko from rango-wip/pvr-mmu-cached-pt-1
 # 2f39c0bbf (0.1.0-3's 5f2b2d579 plus cached MMU page tables and no second
-# zeroing of new buffers; test build for the RT stall). They are not
+# zeroing of new buffers: the RT-stall fix, rt-fix-1). Test build 0.1.0-4.5
+# loads it with the VM tracer on (soak-diag-2). They are not
 # committed: put them in prebuilt/modules/ (see README.txt). They must match these digests, which
 # rango-gpu-prep pins as well.
 prepare() {

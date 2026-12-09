@@ -68,6 +68,13 @@ Built twice with work/oma-gpu-build/kmod/build-powervr-ko.sh to the same
 file, which in the same setup rebuilds 1c0d378ac to fc4cc640:
 - powervr.ko, sha256 73b1188c53c79b156ec75041ff1fa84e54470ed2b7844db670a029fb7a66b550;
   rango-gpu-prep pins it and its loaded build-id note (27a952bf...).
+Building (0.1.0-4.5, test build): 0.1.0-4.2, same powervr.ko
+(73b1188c), loaded with three more options for the Laguna VM tracer:
+laguna_vmtrace=1, laguna_vmtrace_comm=both, laguna_vmtrace_all_vms=1.
+The module takes them read-only (0400), so they can only be set at load;
+prepare checks them like the other options. On the first General-heap
+fault whose VM root matches the reset report, the kernel logs
+'vmtrace fault', 'vmtrace event' and 'vmtrace end' lines.
 
 Boot preparation (0.1.0-4)
 --------------------------

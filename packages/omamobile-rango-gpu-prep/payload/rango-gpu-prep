@@ -46,6 +46,10 @@ PARAMS = {
     "laguna_test_d24s8": ("1", "Y"),
     "laguna_demand_khz": ("1094000", "1094000"),
     "laguna_demand_hold_ms": ("36", "36"),
+    # Test build 0.1.0-4.5: the VM tracer for soak-diag-2 (R-082, R-048).
+    "laguna_vmtrace": ("1", "Y"),
+    "laguna_vmtrace_comm": ("both", "both"),
+    "laguna_vmtrace_all_vms": ("1", "Y"),
 }
 RUN = Path("/run/rango-gpu-prep")
 PROFILE = Path("/usr/lib/omamobile/rango-gpu-prep")
