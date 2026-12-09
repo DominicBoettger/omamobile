@@ -750,9 +750,16 @@ Item {
     color: "transparent"
     WlrLayershell.namespace: "omamobile-launcher"
     WlrLayershell.layer: WlrLayer.Top
-    // OnDemand, not Exclusive: Hyprland sends no touch to other layers while
-    // one holds exclusive focus, and that includes the on-screen keyboard.
-    WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    // Exclusive while open: Hyprland hands a mapped layer the keyboard only
+    // when it turns exclusive; None -> OnDemand takes nothing until the
+    // first tap, so typing right after the open went to the app under the
+    // drawer. The drawer covers the screen, so no other window needs the
+    // keyboard meanwhile. 8d1d9c32 chose OnDemand because the Hyprland of
+    // then sent no touch to other layers while one held exclusive focus,
+    // the on-screen keyboard included; 0.57 only keeps the keyboard on the
+    // exclusive layer and sends touches to the surface under the finger
+    // (InputManager::mouseMoveUnified, Touch.cpp).
+    WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     // The home screen dims under the rising drawer: Omarchy's own menu
     // scrim (the theme's), as strong as the drawer is open. It shows only
