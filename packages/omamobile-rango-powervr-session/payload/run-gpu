@@ -4,7 +4,6 @@ set -euo pipefail
 profile=/usr/lib/omamobile/rango-powervr-session
 unset LD_PRELOAD LD_LIBRARY_PATH
 (cd "$profile" && sha256sum --quiet -c SHA256SUMS)
-export LD_PRELOAD="$profile/lib/libgallium-26.2.4-arch1.1.4.omamobile4.so"
 exec "$profile/run-unlayered" --on "$profile/icd/powervr_mesa_icd.aarch64.json" \
     "$profile/lib/libvulkan_powervr_mesa.so" 434d80e272dc5e98215aba6730a75bb9ff39b5777874e75d88156020b4dccdb3 \
     "$profile/Hyprland" "$@"

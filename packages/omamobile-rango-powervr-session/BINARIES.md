@@ -1,4 +1,30 @@
 <!-- SPDX-License-Identifier: MIT -->
+# Without the Zink carrier (prepared for the release after 0.1.0-5)
+
+`run-gpu` no longer preloads `lib/libgallium-26.2.4-arch1.1.4.omamobile4.so`,
+the payload no longer carries it, and `run-unlayered` no longer sets the
+`RANGO_PVR_CACHED_UPLOAD_*` environment (it still clears inherited
+values). Why:
+- The carrier's 102 exports are all versioned
+  `libgallium-26.2.4-arch1.1.4.omamobile4.so`. The system libEGL and GBM
+  of Mesa 1:26.3.1 bind only `libgallium-26.3.1-arch1.3.so` versions. So
+  the preload was loaded but never used once the distro Mesa replaced
+  1:26.2.4-1.4 (rango-integration R-045).
+- Every qualification run of 0.1.0-5 (release-2, soak-1, hz120) therefore
+  ran the system Zink without the private upload bridge. Dropping the
+  carrier makes the package match that tested state.
+- The preload was exported to every child of the compositor, so each app
+  start also loaded and initialised a second, unused libgallium.
+
+The release ICD keeps its private export; with no caller it is inert.
+The bridge comes back only if a measurement needs it, as its own pinned
+Mesa package (R-010). The profile input is 0.1.0-5's (`5fe62032…`) made
+by rango-integration `ops/gpu/session-pkg/make-variant.py` with
+`--payload run-gpu=… --payload run-unlayered=… --drop
+lib/libgallium-26.2.4-arch1.1.4.omamobile4.so`, giving
+`0b1dcd5a52e1561edacd4f21fbd809c175c5905fbcb8fa3745bd121f3f7eb66b`;
+`PKGBUILD` takes that sha with the release that carries this change.
+
 # Binaries of the 0.1.0-5 payload
 
 Release 0.1.0-5 is the 0.1.0-4 payload (described below) with a new

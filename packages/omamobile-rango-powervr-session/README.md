@@ -18,8 +18,8 @@ minimum. A failed gate returns to SDDM before starting a compositor.
 
 The UWSM arguments match the regular SDDM canary. The installed
 start-hyprland owns the watchdog and launches the private Hyprland
-binary via --path. The v2 cached upload env and Gallium preload are
-set by the compositor wrapper. A session-private shell hook selects
+binary via --path. The compositor runs the system Mesa's Zink over the
+packaged ICD; no Gallium is preloaded (see BINARIES.md). A session-private shell hook selects
 the validated Vulkan Quickshell backend. The normal Omarchy startup
 lock still applies. Select the stock Omarchy entry after ending the
 experimental session to return to the software desktop.
@@ -33,7 +33,5 @@ The regular 120 Hz workload was gated by the lock before the mode request.
 This package itself has only been checked offline.
 
 Private Hyprland source and build inputs are described in Hyprland-BUILD.txt.
-The private Mesa pair is the sealed strided cached-upload v2 archive
-(SHA256 8b10e90d8ef7dd14f4a5c0550dbf57994b6ba7e47f75be44e7164b7005bcfb49).
-Apply the cached-upload deltas in the order recorded in the d120 rebuild
-manifest. No diagnostic trace preload is packaged.
+The ICD source is described in BINARIES.md. No preload of any kind is
+packaged.

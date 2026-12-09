@@ -21,10 +21,10 @@ manifest, icd = map(Path, sys.argv[1:])
 library = json.loads(manifest.read_text())["ICD"]["library_path"]
 assert (manifest.parent / library).resolve(strict=True) == icd
 PY
-options=()
-if [[ $mode == --on ]]; then
-    options+=("RANGO_PVR_CACHED_UPLOAD_ICD=$icd" "RANGO_PVR_CACHED_UPLOAD_EXE=$program")
-fi
+# --on and --off are kept for the callers. The private cached-upload
+# bridge needed a Zink carrier in the compositor; that carrier no longer
+# binds next to the system Mesa (R-045), so neither mode sets its env and
+# any inherited value is cleared below.
 exec env -u VK_INSTANCE_LAYERS -u VK_LAYER_PATH -u VK_ADD_LAYER_PATH \
     -u VK_LOADER_LAYERS_ENABLE -u VK_LOADER_LAYERS_ALLOW -u VK_ICD_FILENAMES \
     -u VK_ADD_DRIVER_FILES -u VK_LOADER_DRIVERS_SELECT -u VK_LOADER_DRIVERS_DISABLE \
@@ -32,4 +32,4 @@ exec env -u VK_INSTANCE_LAYERS -u VK_LAYER_PATH -u VK_ADD_LAYER_PATH \
     -u RANGO_PVR_HOST_UPLOAD_ICD -u RANGO_PVR_HOST_UPLOAD_EXE \
     -u RANGO_PVR_CACHED_UPLOAD_ICD -u RANGO_PVR_CACHED_UPLOAD_EXE \
     "VK_DRIVER_FILES=$manifest" 'VK_LOADER_LAYERS_DISABLE=~all~' RANGO_PVR_UNLAYERED=1 \
-    GALLIUM_THREAD=false mesa_glthread=false "${options[@]}" "$program" "$@"
+    GALLIUM_THREAD=false mesa_glthread=false "$program" "$@"
