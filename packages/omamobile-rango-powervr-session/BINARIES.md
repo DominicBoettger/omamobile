@@ -33,6 +33,40 @@ mode. A standalone D-Bus daemon gets the same through
 `dbus-update-activation-environment`. The way back is the software
 session's own sync (device-rango, which also clears `QSG_RHI_BACKEND`).
 
+# Binaries of the 0.1.0-6.4 payload
+
+Release 0.1.0-6.4 (M2) is the 0.1.0-6 payload with the functional
+preflight of this repository (`payload/gpu-check`, `payload/preflight`,
+`payload/HOST-SHA256SUMS`: the GPU driver is checked by what it reports,
+not by a pin to one powervr.ko build) and a Vulkan ICD that is 0.1.0-6's
+plus one fix. It was built with this PKGBUILD from a
+`profile-input.tar.gz` (sha256
+`b66d042995895d1a99fe6b857866bc807a27a644d920a3be84285e52d58ffe05`), made by rango-integration
+`ops/gpu/session-pkg/make-variant.py` with `--icd` from the preflight
+input `889e44818d0e3a7f0d294e9090eef177a70ba9b183f77697274593ce043acc70` (0.1.0-6's input with `--add gpu-check=`
+and `--payload` for `preflight` and `HOST-SHA256SUMS`).
+
+| Payload file | sha256 | Source |
+| --- | --- | --- |
+| `gpu-check` | `763d3213f89a5e5a89fb93d14dc7fad0b789cb5524a712fffeb4d94b2dcf01ce` | this repository, `payload/gpu-check` |
+| `preflight` | `026d550a4c59911b28567f0ce2728211883939fd316ac656557aac3bb82dffe9` | this repository, `payload/preflight` |
+| `lib/libvulkan_powervr_mesa.so` | `62a719a36ce800cdea09309112ce3c956dd96ce2dde0e66859c250b18a6dd371` | DominicBoettger/mesa `rango-wip/pvr-release-6-churn` 7824260a10d, see below |
+
+The ICD branch is 0.1.0-6's ICD source 6737e1d86af plus one commit,
+7824260a10d "pvr: map each memory object once and bind views of the
+mapping" (R-048): each VkDeviceMemory is mapped into the GPU VM once, at
+its first bind, and buffers and images bound to it get views of that
+mapping. Before, every bind mapped the bound range and every destroy
+unmapped it, so a compositor that uploads a shm client per frame mapped
+and unmapped the upload size per frame on its render thread. On the
+drm-shim the upload frames go from 5.13 MiB VM_MAP and 5.10 MiB
+VM_UNMAP to 0.03 MiB and none (rango-integration
+`ops/gpu/r048/rtds/RESULTS.md`). On the device (hub run rt-fix-1, arm
+MI, with gpu-prep 0.1.0-3.3) Hyprland's RT thread had no burst of 20 ms
+or more, at 60 and at 120 Hz. It is built with the tested-ICD recipe,
+from a `git archive` of 7824260a10d; the same recipe gives 0.1.0-6's
+`35c3f523…` from 6737e1d86af.
+
 # Binaries of the 0.1.0-6 payload
 
 Release 0.1.0-6 is the 0.1.0-5 payload with the session marker above
