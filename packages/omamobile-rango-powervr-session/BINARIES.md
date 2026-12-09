@@ -11,6 +11,15 @@ phone (system Mesa 1:26.2.4-1.4, same soname) and was part of every
 qualification of 0.1.0-5. `PKGBUILD` depends on
 `omamobile-device-rango>=0.1.5-3` so both are installed together.
 
+`run-session` no longer exports `EGL_PLATFORM=gbm` and unsets an
+inherited one (R-056). Hyprland v0.57.0 (`src/render/OpenGL.cpp`) and
+Aquamarine v0.16.0 (`src/backend/drm/Renderer.cpp`) open their EGL
+displays with `eglGetPlatformDisplayEXT(EGL_PLATFORM_GBM_KHR or
+EGL_PLATFORM_DEVICE_EXT)`; Mesa reads `EGL_PLATFORM` only in
+`eglGetDisplay` (`_eglGetNativePlatform`). So the variable only reached
+the session's clients, where Mesa took a native `wl_display` for a GBM
+device and `eglInitialize` failed (SDL, GLFW, eglut, es2gears).
+
 # Binaries of the 0.1.0-5 payload
 
 Release 0.1.0-5 is the 0.1.0-4 payload (described below) with a new
