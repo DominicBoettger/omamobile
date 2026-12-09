@@ -8,7 +8,22 @@ fail() {
 }
 
 (cd "$profile" && sha256sum --quiet -c SHA256SUMS) || fail 'profile payload differs from the package pin'
-sha256sum --quiet -c "$profile/HOST-SHA256SUMS" || fail 'kernel, GPU module or desktop library differs from the canary pin'
+sha256sum --quiet -c "$profile/HOST-SHA256SUMS" || fail 'kernel or desktop library differs from the canary pin'
+
+# The GPU modules are the ones the installed GPU preparation pins: the
+# loaded build-id note of each must match its LOADED_NOTES entry in
+# rango-gpu-prep, which only loads the module files it pins. One source of
+# truth, so a signed gpu-prep test package is accepted and any other
+# module is not.
+prep=/usr/bin/rango-gpu-prep
+[[ -f $prep && -r $prep ]] || fail 'the GPU preparation tool is not installed'
+for module in powervr clk_lga_gpu_pf_state; do
+    pin=$(sed -n '/^LOADED_NOTES = {$/,/^}$/s/^    "'"$module"'": "\([0-9a-f]\{64\}\)",$/\1/p' "$prep")
+    [[ $pin =~ ^[0-9a-f]{64}$ ]] || fail "the GPU preparation does not pin the loaded $module module"
+    note=/sys/module/$module/notes/.note.gnu.build-id
+    [[ -r $note && $(sha256sum < "$note") == "$pin  -" ]] ||
+        fail "GPU module $module differs from the GPU preparation's pin"
+done
 [[ $(readlink -f /usr/lib/libaquamarine.so.15) == /usr/lib/libaquamarine.so.0.16.0 ]] ||
     fail 'the active Aquamarine SONAME points to a different file'
 [[ $(readlink -f /usr/lib/dri/zink_dri.so) == /usr/lib/dri/libdril_dri.so ]] ||

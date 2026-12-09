@@ -10,8 +10,13 @@ entry if autologin is in use.
 
 Prerequisites are the separately staged guarded d120 kernel and the
 qualified loaded PowerVR/PFSM pair. The preflight pins the running
-kernel and loaded module build notes, stock EGL/GBM/DRI and Aquamarine,
-private payload, dc9x00/PowerVR device roles and Laguna options.
+kernel notes, stock EGL/GBM/DRI and Aquamarine, private payload,
+dc9x00/PowerVR device roles and Laguna options. The loaded powervr and
+clock-module build notes must match the pins of the installed
+omamobile-rango-gpu-prep (`LOADED_NOTES` in `/usr/bin/rango-gpu-prep`),
+which loads only the module files it pins: a signed gpu-prep package,
+release or test, decides which modules qualify; any other module falls
+back to the software session.
 The Guard and boot image remain checked through the existing guarded
 boot path. The profile does not bind or load drivers or write a frequency
 minimum. A failed gate returns to SDDM before starting a compositor.

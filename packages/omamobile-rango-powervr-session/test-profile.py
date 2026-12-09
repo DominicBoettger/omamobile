@@ -40,6 +40,19 @@ with tempfile.TemporaryDirectory() as tmp:
         artifact = fixture(name, name)
         files.append(f"{digest(artifact)}  {artifact}")
     host_pins.write_text("\n".join(files) + "\n")
+    # The GPU modules are pinned by the installed rango-gpu-prep, in its
+    # LOADED_NOTES block (the format of 0.1.0-3 and later).
+    def gpu_prep(pins):
+        body = "".join(f'    "{name}": "{pin}",\n' for name, pin in pins.items())
+        fixture("usr/bin/rango-gpu-prep",
+                "#!/usr/bin/python3\nMODULES = {\n    \"powervr\": \"" + "0" * 64 + "\",\n}\n"
+                "LOADED_NOTES = {\n" + body + "}\n")
+
+    notes = {name: fixture(f"sys/module/{name}/notes/.note.gnu.build-id", f"release {name}")
+             for name in ("powervr", "clk_lga_gpu_pf_state")}
+    release_pins = {name: digest(note) for name, note in notes.items()}
+    gpu_prep(release_pins)
+
     (profile / "SHA256SUMS").write_text(
         "".join(f"{digest(p)}  {p.relative_to(profile)}\n"
                 for p in sorted(profile.rglob("*")) if p.is_file() and p.name != "SHA256SUMS"))
@@ -89,8 +102,37 @@ with tempfile.TemporaryDirectory() as tmp:
     fail = subprocess.run([profile / "start"], capture_output=True, text=True)
     assert fail.returncode == 1 and not fail.stdout and "Select Omarchy" in fail.stderr
     fixture("sys/module/powervr/parameters/laguna_demand_khz", "1094000")
-    fixture("sys/module/powervr/notes/.note.gnu.build-id", "changed loaded module")
-    fail = subprocess.run([profile / "start"], capture_output=True, text=True)
-    assert fail.returncode == 1 and not fail.stdout and "differs from the canary pin" in fail.stderr
 
-print("PASS SDDM/UWSM argv, stock watchdog, Vulkan shell scope, GPU role checks and fail-closed pins")
+    def refused(reason):
+        fail = subprocess.run([profile / "start"], capture_output=True, text=True)
+        assert fail.returncode == 1 and not fail.stdout and reason in fail.stderr, fail.stderr
+
+    # A module that the installed GPU preparation does not pin falls back.
+    fixture("sys/module/powervr/notes/.note.gnu.build-id", "changed loaded module")
+    refused("powervr differs from the GPU preparation's pin")
+    # A signed gpu-prep test package pins its own module: accepted.
+    gpu_prep(dict(release_pins, powervr=digest(notes["powervr"])))
+    assert subprocess.check_output([dev], text=True).strip() == str(root / "dev/dri/card0")
+    # Back to the release module and gpu-prep: accepted again.
+    fixture("sys/module/powervr/notes/.note.gnu.build-id", "release powervr")
+    gpu_prep(release_pins)
+    assert subprocess.check_output([dev], text=True).strip() == str(root / "dev/dri/card0")
+    # The clock module is held to the same pin source.
+    fixture("sys/module/clk_lga_gpu_pf_state/notes/.note.gnu.build-id", "changed clock module")
+    refused("clk_lga_gpu_pf_state differs from the GPU preparation's pin")
+    fixture("sys/module/clk_lga_gpu_pf_state/notes/.note.gnu.build-id", "release clk_lga_gpu_pf_state")
+    # No pin for a module, two pins, or no tool at all: fail closed.
+    gpu_prep({"clk_lga_gpu_pf_state": release_pins["clk_lga_gpu_pf_state"]})
+    refused("does not pin the loaded powervr module")
+    tool = root / "usr/bin/rango-gpu-prep"
+    tool.write_text(tool.read_text().replace(
+        "}\n", f'    "powervr": "{release_pins["powervr"]}",\n    "powervr": "{"1" * 64}",\n}}\n'))
+    refused("does not pin the loaded powervr module")
+    tool.unlink()
+    refused("the GPU preparation tool is not installed")
+    gpu_prep(release_pins)
+    # The kernel and the desktop libraries stay in the canary pin.
+    fixture("sys/kernel/notes", "changed kernel")
+    refused("kernel or desktop library differs from the canary pin")
+
+print("PASS SDDM/UWSM argv, stock watchdog, Vulkan shell scope, GPU role checks, GPU modules from the gpu-prep pins and fail-closed pins")
