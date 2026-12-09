@@ -21,4 +21,29 @@ export OMARCHY_SHELL_ENV_DIR="$profile/shell-env"
 # Quick on OpenGL through Zink faults the GPU on Volcanic (R-024, goal 2)
 # and can take the compositor down with it.
 export QSG_RHI_BACKEND=vulkan
+# D-Bus and systemd activated apps (Nautilus, Loupe, the portals) start
+# with the systemd --user activation environment, not with this one. After
+# the software session it still holds that session's values: its
+# laguna-hyprland-session imports them, and the user manager outlives the
+# session (R-055). Align it with this session, as laguna-hyprland-session's
+# sync_activation_env does in its pvr-volcanic mode. The carrier preload
+# and the cached-upload pins stay with the compositor and the shell.
+activation_unset=(AQ_NO_AUX_RENDERER AQ_DEFER_PRIMARY_RENDERER LIBGL_ALWAYS_SOFTWARE
+    GBM_ALWAYS_SOFTWARE MESA_LOADER_DRIVER_OVERRIDE QT_QUICK_BACKEND VK_ICD_FILENAMES
+    EGL_PLATFORM)
+activation_set=(AQ_DRM_DEVICES GALLIUM_DRIVER LAGUNA_RENDER_MODE PVR_I_WANT_A_BROKEN_VULKAN_DRIVER
+    VK_DRIVER_FILES LAGUNA_PVR_ICD QSG_RHI_BACKEND)
+if ! systemctl --user unset-environment "${activation_unset[@]}" 2>/dev/null ||
+   ! systemctl --user import-environment "${activation_set[@]}" 2>/dev/null; then
+    echo "run-session: warning: failed to sync the systemd --user activation environment" >&2
+fi
+# dbus-broker takes its activation environment from systemd --user, and
+# VAR= would put empty strings back there; only a standalone bus is told.
+if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && ! systemctl --user is-active -q dbus-broker.service 2>/dev/null; then
+    dbus_env=()
+    for var in "${activation_set[@]}"; do dbus_env+=("$var=${!var}"); done
+    for var in "${activation_unset[@]}"; do dbus_env+=("$var="); done
+    dbus-update-activation-environment "${dbus_env[@]}" 2>/dev/null ||
+        echo "run-session: warning: failed to sync the D-Bus activation environment" >&2
+fi
 exec /usr/bin/start-hyprland --path "$profile/run-gpu" -- "$@"
