@@ -149,6 +149,22 @@ function addSample(samples, t, pos) {
   out.push({ t: t, pos: pos })
   return out
 }
+// The drawer window's keyboard interactivity (layer shell): "none" while
+// closed (no touch, no keyboard), "exclusive" for a moment after it opens,
+// then "ondemand". Hyprland gives a mapped layer the keyboard only when it
+// turns exclusive; none -> on_demand takes nothing (as wlr-layer-shell's
+// on_demand: focus by the compositor's own rules, a click or touch). So a
+// drawer that only went on_demand had no keyboard until the first tap: a
+// hardware keyboard, or an open that focuses the field, typed into the app
+// under it or nowhere (issue R-060). It goes back to on_demand at once,
+// because Hyprland sends no touch to other layers while one holds
+// exclusive focus, and that includes the on-screen keyboard.
+var KEYBOARD_CLAIM_MS = 150
+function drawerKeyboard(opened, claiming) {
+  if (!opened) return "none"
+  return claiming ? "exclusive" : "ondemand"
+}
+
 function speedOf(samples, now) {
   var recent = []
   for (var i = 0; i < (samples || []).length; i++)
@@ -178,6 +194,8 @@ if (typeof module !== "undefined") {
     DRAWER_CLOSE_AT: DRAWER_CLOSE_AT,
     drawerEndsOpen: drawerEndsOpen,
     settleMs: settleMs,
+    KEYBOARD_CLAIM_MS: KEYBOARD_CLAIM_MS,
+    drawerKeyboard: drawerKeyboard,
     addSample: addSample,
     speedOf: speedOf
   }

@@ -203,7 +203,13 @@ Item {
   // up at the first touch on the drawer, so a pull down to close it raised
   // the keyboard over the closing drawer (2026-10-31, the Pixel 7 Pro). The
   // field takes the focus when it is tapped; typing on a real keyboard
-  // still searches (the sheet passes keys on).
+  // still searches (the sheet passes keys on): every open claims the
+  // keyboard for the drawer's window (claimingKeyboard below), since a
+  // window that only turns on-demand gets it from Hyprland at the first
+  // tap and not before (issue R-060). The sheet holds no text field, so
+  // that claim raises no on-screen keyboard; it does take the keyboard,
+  // and with it an app's on-screen keyboard, away from the app under the
+  // drawer, as the first tap did.
   function open(payloadJson) {
     var payload = ({})
     try { payload = JSON.parse(payloadJson || "{}") } catch (e) { payload = ({}) }
@@ -214,6 +220,8 @@ Item {
     warm = false
     warmTimer.stop()
     focusInputOnShow = payload.focus === true
+    claimingKeyboard = true
+    keyboardClaim.restart()
     focusDrawer()
     settleTo(true, gesture ? gestureSpeed : 0)
     gestureSpeed = 0
@@ -225,6 +233,8 @@ Item {
   // focus back first, so nothing asks for the keyboard as the drawer goes.
   function close() {
     if (activeDrawer && activeDrawer.inputRef && activeDrawer.inputRef.activeFocus && activeDrawer.sheetRef) activeDrawer.sheetRef.forceActiveFocus()
+    keyboardClaim.stop()
+    claimingKeyboard = false
     opened = false
     query = ""
     homeSwipe = false
@@ -328,6 +338,10 @@ Item {
   // compositor (about 100 ms: the sheet stuck, then jumped).
   property bool warm: false
   Timer { id: warmTimer; interval: 600; onTriggered: root.warm = false }
+  // The drawer's window holds the keyboard exclusively for a moment after
+  // an open (LauncherModel.drawerKeyboard), then on demand again.
+  property bool claimingKeyboard: false
+  Timer { id: keyboardClaim; interval: LauncherModel.KEYBOARD_CLAIM_MS; onTriggered: root.claimingKeyboard = false }
   function gesturePrepare() {
     if (opened) return false
     warm = true
@@ -780,9 +794,14 @@ Item {
       color: "transparent"
       WlrLayershell.namespace: "omamobile-launcher"
       WlrLayershell.layer: WlrLayer.Top
-      // OnDemand, not Exclusive: Hyprland sends no touch to other layers while
-      // one holds exclusive focus, and that includes the on-screen keyboard.
-      WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+      // OnDemand, not Exclusive, once open: Hyprland sends no touch to other
+      // layers while one holds exclusive focus, and that includes the
+      // on-screen keyboard. Exclusive only for the moment after an open,
+      // which is when Hyprland hands the window the keyboard (R-060).
+      WlrLayershell.keyboardFocus: {
+        var k = LauncherModel.drawerKeyboard(root.opened, root.claimingKeyboard)
+        return k === "exclusive" ? WlrKeyboardFocus.Exclusive : k === "ondemand" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+      }
 
       // The home screen dims under the rising drawer: Omarchy's own menu
       // scrim (the theme's), as strong as the drawer is open. It shows only

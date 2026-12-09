@@ -914,6 +914,28 @@ eq(L.drawerColumns(4, 1016, 0, 12), 4, "no screen known")
 eq(L.drawerColumns(4, 300, 480, 12), 4, "narrower than the screen")
 ' || fail "the drawer's columns on its side"
 fi
+# R-060: an open claims the keyboard for the drawer's window for a moment
+# (exclusive, which is when Hyprland hands a mapped layer the keyboard),
+# then goes back to on demand so the on-screen keyboard takes touches.
+l=plugins/omamobile.launcher/Launcher.qml
+grep -c 'var k = LauncherModel.drawerKeyboard(root.opened, root.claimingKeyboard)' "$l" >/dev/null &&
+  grep -c 'k === "exclusive" ? WlrKeyboardFocus.Exclusive : k === "ondemand" ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None' "$l" >/dev/null ||
+  fail "the drawer's keyboard interactivity follows drawerKeyboard"
+awk '/function open\(payloadJson\)/,/^  }$/' "$l" | grep -c 'keyboardClaim.restart()' >/dev/null || fail "every open claims the keyboard"
+awk '/function close\(\)/,/^  }$/' "$l" | grep -c 'keyboardClaim.stop()' >/dev/null || fail "a close ends the claim"
+grep -c 'interval: LauncherModel.KEYBOARD_CLAIM_MS; onTriggered: root.claimingKeyboard = false' "$l" >/dev/null || fail "the claim ends by itself"
+if command -v node >/dev/null; then
+  node -e '
+const L = require("./plugins/omamobile.launcher/LauncherModel.js")
+const eq = (a, b, what) => { if (a !== b) throw new Error(what + ": " + a + " != " + b) }
+eq(L.drawerKeyboard(false, false), "none", "closed")
+eq(L.drawerKeyboard(false, true), "none", "closed even while claiming")
+eq(L.drawerKeyboard(true, true), "exclusive", "just opened")
+eq(L.drawerKeyboard(true, false), "ondemand", "open")
+if (!(L.KEYBOARD_CLAIM_MS > 0 && L.KEYBOARD_CLAIM_MS <= 500)) throw new Error("the claim is short: " + L.KEYBOARD_CLAIM_MS)
+' || fail "the drawer's keyboard claim"
+fi
+pass "an open claims the keyboard for the drawer for a moment (R-060)"
 if [[ -n ${OMAMOBILE_LAUNCHER_RENDER:-} ]]; then
   bash test/launcher-render "$OMAMOBILE_LAUNCHER_RENDER" >/dev/null || fail "app drawer render"
 fi
