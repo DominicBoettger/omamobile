@@ -68,6 +68,15 @@ Built twice with work/oma-gpu-build/kmod/build-powervr-ko.sh to the same
 file, which in the same setup rebuilds 1c0d378ac to fc4cc640:
 - powervr.ko, sha256 73b1188c53c79b156ec75041ff1fa84e54470ed2b7844db670a029fb7a66b550;
   rango-gpu-prep pins it and its loaded build-id note (27a952bf...).
+Building (0.1.0-4.11, test build): 0.1.0-4.2 with the powervr.ko of
+linux-omamobile rango-wip/pvr-laguna-3.4-tdm-1 c933f6967: 0.1.0-4.4's module
+(0.1.0-3.3's RT-stall fix plus the Laguna quirks LGA3 to LGA6) plus the
+three commits of 0.1.0-4.10 (a Laguna TDM context without a context state,
+the TDM reset dump and the 3D reset dump). Built twice with
+ops/kernel/build-powervr-ko.sh (hub) to the same file:
+- powervr.ko, sha256 40a0d5565af138b8bcaba6901ab8e974ed6cb1f1ccc2ee8d73d77d7a1c47e749;
+  rango-gpu-prep pins it and its loaded build-id note (1d82c8b5...).
+
 Building (0.1.0-4.4, test build): 0.1.0-4.2 with the powervr.ko of
 0.1.0-3.4 (linux-omamobile rango-wip/pvr-laguna-3.4 2a992d719: 0.1.0-3.3's
 module plus the Laguna quirks LGA3 to LGA6 and the background clear values
