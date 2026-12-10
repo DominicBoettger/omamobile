@@ -39,6 +39,14 @@ After the first attempt of a boot, a failure is final for that boot. The
 tool neither retries nor unloads anything; reboot instead. Repeating a
 successful prepare only verifies.
 
+Building (0.1.0-4.9, test build): 0.1.0-4.8 with the powervr.ko of
+linux-omamobile rango-wip/pvr-laguna-tdm-1 1f7a96271: a55f04a32 plus
+56ed51774 (a Laguna transfer context has no context state, as DDK 26.1
+creates its TDM context) and 1f7a96271 (dump of a TDM job the firmware
+resets). Built twice with ops/kernel/build-powervr-ko.sh (hub) to the
+same powervr.ko 4f793e66; loaded build-id note 063b3411. Boot helper and
+unit as in 0.1.0-4.1; rango-gpu-prep differs only in its two powervr pins.
+
 Building (0.1.0-4.8, test build): 0.1.0-4.1 (the M3 package: boot
 preparation, release module) with 0.1.0-3.2's powervr.ko, for runs that
 start from M3. linux-omamobile rango-wip/pvr-laguna-zls-1 a55f04a32:
