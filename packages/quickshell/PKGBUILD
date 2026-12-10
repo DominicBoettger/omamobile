@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: 0BSD
+#
+# Omamobile build of Quickshell for the Pixel 10 Pro Fold (rango).
+#
+# Derived from Omarchy's quickshell PKGBUILD, 0.3.2.r7.g2b4501a-15
+# (https://github.com/omacom-io/omarchy-pkgs, pkgbuilds/quickshell at
+# 7c1ffcb8a4), the build the phone runs; Omarchy's patches are unchanged.
+# Omamobile change:
+#  - 0001-wayland-buffer-free-Vulkan-dmabuf-textures-after-frames-in-flight.patch
+#    (DominicBoettger/quickshell rango-wip/quickshell-dmabuf-free 0ab516c):
+#    a Vulkan dmabuf texture freed its image and memory in its destructor
+#    while the window's last frame could still read them on the GPU. With
+#    PowerVR, which unmaps freed memory right away, that frame faulted and
+#    the GPU reset took Hyprland down (rango-integration soak-diag-3,
+#    USERSPACE-EVALUATION.md). They are now freed after FramesInFlight
+#    rendered frames, or after the device went idle when the scene graph is
+#    invalidated. Drop it once upstream has an equivalent.
+#  - pkgrel 15.1: Omarchy's release plus .1, so it sorts above it.
+pkgname=quickshell
+pkgver=0.3.2.r7.g2b4501a
+pkgrel=15.1
+pkgdesc='Flexible toolkit for making desktop shells with QtQuick'
+arch=(x86_64 aarch64)
+url='https://github.com/quickshell-mirror/quickshell'
+license=(LGPL-3.0-only)
+depends=(
+  cpptrace
+  glibc
+  hicolor-icon-theme
+  jemalloc
+  libdrm
+  libgcc
+  libglvnd
+  libpipewire
+  libstdc++
+  libxcb
+  mesa
+  pam
+  polkit
+  qt6-base
+  qt6-declarative
+  qt6-svg
+  qt6-wayland
+  wayland
+)
+makedepends=(
+  cli11
+  cmake
+  git
+  ninja
+  qt6-shadertools
+  spirv-tools
+  vulkan-headers
+  wayland-protocols
+)
+provides=("$pkgname")
+conflicts=(quickshell-git)
+# master past v0.3.2; the upstream watch writes the tag's commit here when
+# the next release lands.
+_commit=2b4501a282689792b62e94f3fb30d8f512324fe6
+_archive="$pkgname"
+source=("$_archive::git+$url.git#commit=$_commit"
+        load_qtquick_611.patch
+        quickshell-layershell-cursor.patch
+        quickshell-check.hook
+        0001-wayland-buffer-free-Vulkan-dmabuf-textures-after-frames-in-flight.patch)
+sha256sums=('SKIP'
+            '23b65d205d825f11a1cd8501acbc6e50250d09a6ce607e2ff8b3cf5d438bd0ce'
+            'a8b6ec580ff3136b37e95def6bc9c5895ceef59e5d47d30ec2d5977860b49df8'
+            '8543e21aeaaa5441b73a679160e7601a957f16c433e8d6bd9257e80bd0e94083'
+            '99184296e4ab2196b9cb846659b81dadef9df9ae5b7b2b0450b726b0f8df39b3')
+
+prepare() {
+  cd "$_archive"
+  patch -Np1 --fuzz=0 -i "$srcdir/load_qtquick_611.patch"
+  # For Omarchy's startup cover, until upstream has a window cursor property
+  patch -Np1 --fuzz=0 -i "$srcdir/quickshell-layershell-cursor.patch"
+  # Free Vulkan dmabuf textures only after the frames in flight are done
+  patch -Np1 --fuzz=0 -i "$srcdir/0001-wayland-buffer-free-Vulkan-dmabuf-textures-after-frames-in-flight.patch"
+}
+
+build() {
+  cd "$_archive"
+  cmake -G Ninja -B build -W no-dev \
+    -D CMAKE_BUILD_TYPE=RelWithDebInfo \
+    -D DISTRIBUTOR='Omarchy' \
+    -D CRASH_REPORTER=Off \
+    -D CMAKE_INSTALL_PREFIX=/usr \
+    -D INSTALL_QML_PREFIX=lib/qt6/qml
+  cmake --build build
+}
+
+package() {
+  install -Dm644 quickshell-check.hook -t "$pkgdir/usr/share/libalpm/hooks"
+  cd "$_archive"
+  DESTDIR="$pkgdir" cmake --install build
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

@@ -1,0 +1,259 @@
+From 0ab516c7ee65b56d5e036b3aba00ad767fdedf11 Mon Sep 17 00:00:00 2001
+From: dob <dominic.boettger@inspirationlabs.com>
+Date: Thu, 10 Dec 2026 01:10:46 +0100
+Subject: [PATCH] wayland/buffer: free Vulkan dmabuf textures after frames in
+ flight
+
+WlDmaBufferVulkanQSGTexture destroyed its VkImage and freed its
+VkDeviceMemory directly in its destructor. The destructor runs in the
+scene graph's sync phase when a buffer is replaced, and while the scene
+graph cleans up its nodes when a window goes away, but frames the window
+submitted before can still be executing on the GPU and sample the
+image. Vulkan requires all submitted commands that refer to an image
+and its memory to have completed before they are destroyed and freed.
+On drivers that unmap freed memory from the GPU's address space right
+away, the frame in flight then reads unmapped memory: a GPU page fault.
+
+Release them the way QRhi releases its own resources: queue them per
+window and free them once FramesInFlight more frames have been rendered,
+since each frame's beginFrame() waits for the frame that used its slot
+before. Count only rendered frames, as afterFrameEnd is also emitted
+when beginFrame() fails. When the scene graph is invalidated, ahead of
+the device's destruction, wait for the device to go idle and free what
+is left.
+---
+ src/wayland/buffer/dmabuf.cpp | 169 ++++++++++++++++++++++++++++++++--
+ src/wayland/buffer/dmabuf.hpp |   5 +-
+ 2 files changed, 165 insertions(+), 9 deletions(-)
+
+diff --git a/src/wayland/buffer/dmabuf.cpp b/src/wayland/buffer/dmabuf.cpp
+index ada2874..68beff8 100644
+--- a/src/wayland/buffer/dmabuf.cpp
++++ b/src/wayland/buffer/dmabuf.cpp
+@@ -20,9 +20,12 @@
+ #include <qcontainerfwd.h>
+ #include <qdebug.h>
+ #include <qdir.h>
++#include <qhash.h>
+ #include <qlist.h>
+ #include <qlogging.h>
+ #include <qloggingcategory.h>
++#include <qmutex.h>
++#include <qobject.h>
+ #include <qopenglcontext.h>
+ #include <qopenglcontext_platform.h>
+ #include <qpair.h>
+@@ -106,6 +109,154 @@ T eglProc(const char* name) {
+ 	return proc;
+ }
+ 
++// Frees the Vulkan image and memory of imported dmabuf textures once no
++// frame in flight can still read them.
++//
++// A texture is destroyed in the scene graph's sync phase or while the scene
++// graph cleans up its nodes, but the frames the window submitted before that
++// may still be executing on the GPU and sample the image. Vulkan requires that
++// all submitted commands referring to an image and its memory have completed
++// before they are destroyed and freed. QRhi itself defers the release of its
++// own resources until the frame slot that last used them has been waited for;
++// do the same here. A frame's beginFrame() waits for the frame that used the
++// same slot, FramesInFlight frames earlier, so once FramesInFlight more frames
++// have been rendered every frame that could have used the texture is complete.
++// Only frames that were actually rendered count: afterFrameEnd is also emitted
++// when beginFrame() fails, without any wait. What is left when the scene graph
++// is invalidated, ahead of the device's destruction, is released after the
++// device has gone idle.
++class VulkanTextureReleaseQueue {
++public:
++	static void enqueue(
++	    QQuickWindow* window,
++	    QVulkanDeviceFunctions* devFuncs,
++	    VkDevice device,
++	    VkImage image,
++	    VkDeviceMemory memory
++	) {
++		auto* queue = VulkanTextureReleaseQueue::forWindow(window);
++		auto framesInFlight = 2;
++		if (auto* rhi = window->rhi()) {
++			framesInFlight = std::max(1, rhi->resourceLimit(QRhi::FramesInFlight));
++		}
++
++		auto locker = QMutexLocker(&queue->mutex);
++		queue->pending.push_back(
++		    {.devFuncs = devFuncs,
++				 .device = device,
++				 .image = image,
++				 .memory = memory,
++				 .releaseAfterFrame = queue->framesRendered + framesInFlight}
++		);
++	}
++
++private:
++	struct Entry {
++		QVulkanDeviceFunctions* devFuncs = nullptr;
++		VkDevice device = VK_NULL_HANDLE;
++		VkImage image = VK_NULL_HANDLE;
++		VkDeviceMemory memory = VK_NULL_HANDLE;
++		quint64 releaseAfterFrame = 0;
++	};
++
++	static VulkanTextureReleaseQueue* forWindow(QQuickWindow* window) {
++		static QMutex queuesMutex;
++		static QHash<QQuickWindow*, VulkanTextureReleaseQueue*> queues;
++
++		auto locker = QMutexLocker(&queuesMutex);
++		auto* queue = queues.value(window);
++		if (queue) return queue;
++
++		queue = new VulkanTextureReleaseQueue();
++		queues.insert(window, queue);
++
++		// Both signals are emitted on the render thread.
++		QObject::connect(
++		    window,
++		    &QQuickWindow::afterRendering,
++		    window,
++		    [queue]() { queue->frameRendered(); },
++		    Qt::DirectConnection
++		);
++
++		QObject::connect(
++		    window,
++		    &QQuickWindow::sceneGraphInvalidated,
++		    window,
++		    [queue]() { queue->releaseAll(); },
++		    Qt::DirectConnection
++		);
++
++		QObject::connect(window, &QObject::destroyed, [window, queue]() {
++			{
++				auto locker = QMutexLocker(&queuesMutex);
++				queues.remove(window);
++			}
++
++			auto locker = QMutexLocker(&queue->mutex);
++			if (!queue->pending.empty()) {
++				// The scene graph is invalidated before its window is destroyed, so this
++				// should not happen. The device may be gone already; leaking is safer.
++				qCWarning(logDmabuf) << "Leaking" << queue->pending.size()
++				                     << "Vulkan dmabuf textures of a destroyed window.";
++			}
++
++			locker.unlock();
++			delete queue;
++		});
++
++		return queue;
++	}
++
++	void frameRendered() {
++		auto locker = QMutexLocker(&this->mutex);
++		this->framesRendered++;
++
++		auto it = this->pending.begin();
++		while (it != this->pending.end()) {
++			if (it->releaseAfterFrame <= this->framesRendered) {
++				VulkanTextureReleaseQueue::release(*it);
++				it = this->pending.erase(it);
++			} else {
++				++it;
++			}
++		}
++	}
++
++	void releaseAll() {
++		auto locker = QMutexLocker(&this->mutex);
++		if (this->pending.empty()) return;
++
++		// Called once the scene graph has cleaned up its nodes and before the device is
++		// destroyed. Frames submitted before can still be executing.
++		VkDevice idleDevice = VK_NULL_HANDLE;
++		for (const auto& entry: this->pending) {
++			if (entry.device != idleDevice) {
++				entry.devFuncs->vkDeviceWaitIdle(entry.device);
++				idleDevice = entry.device;
++			}
++
++			VulkanTextureReleaseQueue::release(entry);
++		}
++
++		this->pending.clear();
++	}
++
++	static void release(const Entry& entry) {
++		if (entry.image != VK_NULL_HANDLE) {
++			entry.devFuncs->vkDestroyImage(entry.device, entry.image, nullptr);
++		}
++
++		if (entry.memory != VK_NULL_HANDLE) {
++			entry.devFuncs->vkFreeMemory(entry.device, entry.memory, nullptr);
++		}
++	}
++
++	QMutex mutex;
++	std::vector<Entry> pending;
++	quint64 framesRendered = 0;
++};
++
+ } // namespace
+ 
+ QDebug& operator<<(QDebug& debug, const FourCCStr& fourcc) {
+@@ -1293,7 +1444,8 @@ WlBufferQSGTexture* WlDmaBuffer::createQsgTextureVulkan(QQuickWindow* window) co
+ 			}
+ 		}
+ 
+-		auto* tex = new WlDmaBufferVulkanQSGTexture(devFuncs, device, image, memory, qsgTexture);
++		auto* tex =
++		    new WlDmaBufferVulkanQSGTexture(window, devFuncs, device, image, memory, qsgTexture);
+ 		qCDebug(logDmabuf) << "Created WlDmaBufferVulkanQSGTexture" << tex << "from" << this;
+ 		return tex;
+ 	}
+@@ -1311,13 +1463,14 @@ cleanup_fail:
+ WlDmaBufferVulkanQSGTexture::~WlDmaBufferVulkanQSGTexture() {
+ 	delete this->qsgTexture;
+ 
+-	if (this->image != VK_NULL_HANDLE) {
+-		this->devFuncs->vkDestroyImage(this->device, this->image, nullptr);
+-	}
+-
+-	if (this->memory != VK_NULL_HANDLE) {
+-		this->devFuncs->vkFreeMemory(this->device, this->memory, nullptr);
+-	}
++	// Frames still in flight may read the image; see VulkanTextureReleaseQueue.
++	VulkanTextureReleaseQueue::enqueue(
++	    this->window,
++	    this->devFuncs,
++	    this->device,
++	    this->image,
++	    this->memory
++	);
+ 
+ 	qCDebug(logDmabuf) << "WlDmaBufferVulkanQSGTexture" << this << "destroyed.";
+ }
+diff --git a/src/wayland/buffer/dmabuf.hpp b/src/wayland/buffer/dmabuf.hpp
+index 9c14b84..e81bf9e 100644
+--- a/src/wayland/buffer/dmabuf.hpp
++++ b/src/wayland/buffer/dmabuf.hpp
+@@ -115,18 +115,21 @@ public:
+ 
+ private:
+ 	WlDmaBufferVulkanQSGTexture(
++	    QQuickWindow* window,
+ 	    QVulkanDeviceFunctions* devFuncs,
+ 	    VkDevice device,
+ 	    VkImage image,
+ 	    VkDeviceMemory memory,
+ 	    QSGTexture* qsgTexture
+ 	)
+-	    : devFuncs(devFuncs)
++	    : window(window)
++	    , devFuncs(devFuncs)
+ 	    , device(device)
+ 	    , image(image)
+ 	    , memory(memory)
+ 	    , qsgTexture(qsgTexture) {}
+ 
++	QQuickWindow* window = nullptr;
+ 	QVulkanDeviceFunctions* devFuncs = nullptr;
+ 	VkDevice device = VK_NULL_HANDLE;
+ 	VkImage image = VK_NULL_HANDLE;
