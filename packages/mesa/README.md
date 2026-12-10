@@ -22,6 +22,21 @@ driver bails out on an unknown model, and PanVK returns
 | `UPSTREAM.md` | Merge request text for upstream Mesa |
 | `.SRCINFO` | `makepkg --printsrcinfo` output |
 
+## Pixel 10 Pro Fold (Rango, PowerVR): change in lockstep
+
+The Rango PowerVR session (`omamobile-rango-powervr-session`) preloads its
+own zink build of libgallium (the "carrier") under the **same file name**
+as this package's, `libgallium-<VERSION>.so`, so it replaces this
+package's copy for `libEGL_mesa`, `libdril_dri` and `dri_gbm`. The session
+also pins those three files of this package (its `HOST-SHA256SUMS`).
+
+So any new build of this package (a new `pkgrel`, `_omamobile` or `pkgver`)
+must ship on Rango together with a session package whose carrier has the
+same VERSION string and new HOST pins. Otherwise the carrier replaces
+nothing and the session's preflight falls back to software rendering.
+Zink changes for PowerVR go into the carrier, not into this package. See
+the Rango hub, `issues/R-055-zink-carrier-has-no-software-driver.md`.
+
 ## What differs from Arch Linux ARM's `mesa`
 
 - The patches above.
