@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-gpu-prep
 pkgver=0.1.0
-pkgrel=4.4
+pkgrel=5
 pkgdesc='Prepare the pinned PowerVR drivers on guarded Rango d120 (by hand, or at boot when PowerVR is the default)'
 arch=(aarch64)
 url='https://github.com/freesilicon/omamobile'
@@ -11,8 +11,8 @@ options=(!strip !debug)
 
 # The PFSM module comes from the linux-omamobile tag
 # rango-tested/gpu-d120-modules, powervr.ko from rango-wip/pvr-laguna-3.4
-# 2a992d719 (0.1.0-3.4's module: the RT-stall fix plus the Laguna quirks
-# LGA3 to LGA6; test build on 0.1.0-4.2 for xfer-1 from the M3 state). They are not
+# 2a992d719 (the RT-stall fix plus the Laguna quirks LGA3 to LGA6 and the
+# fragment clear values; the release module for Chromium on the GPU). They are not
 # committed: put them in prebuilt/modules/ (see README.txt). They must match these digests, which
 # rango-gpu-prep pins as well.
 prepare() {
