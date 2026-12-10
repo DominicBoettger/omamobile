@@ -19,6 +19,7 @@ driver bails out on an unknown model, and PanVK returns
 | `0005-*` | Upstream G715 model entry, variant 4; the model entry alone is insufficient |
 | `0006-*` | Upstream CSF NOP payload/type prerequisite |
 | `0007-*` through `0010-*` | Upstream architecture 11 XML, shared build, Gallium and PanVK support |
+| `0011-zink-enable-renderpass-tracking-for-PVR.patch` | Upstream's 90320e129e94 (MR 44071, Mesa 26.3.0), unchanged: zink tracks render passes for the Mesa Imagination Vulkan driver (Pixel 10 Pro Fold, PowerVR), so GL MSAA resolves fold into the render pass. Only that driver ID changes |
 | `UPSTREAM.md` | Merge request text for upstream Mesa |
 | `.SRCINFO` | `makepkg --printsrcinfo` output |
 
@@ -32,13 +33,23 @@ driver bails out on an unknown model, and PanVK returns
   - The `device-select` and `anti-lag` layers.
 - Only three split packages: `mesa`, `vulkan-panfrost` and
   `vulkan-mesa-implicit-layers` (which `vulkan-panfrost` depends on).
-- `pkgrel=1.4`. makepkg only accepts `integer[.integer]`, so the Omamobile
-  marker is in Mesa's version string instead: `26.2.4-arch1.1.4.omamobile4`.
+- `pkgrel=1.5`. makepkg only accepts `integer[.integer]`, so the Omamobile
+  marker is in Mesa's version string instead: `26.2.4-arch1.1.5.omamobile5`.
   That string shows up in `GL_VERSION` and in the `libgallium-*.so` file name.
 
 The other ALARM split packages (`vulkan-swrast`, `opencl-mesa` and so on)
 don't depend on `mesa`'s exact version. They can stay installed at
 `1:26.2.4-1`.
+
+## Changes
+
+- **1:26.2.4-1.5** (`omamobile5`): adds `0011`, upstream's zink render pass
+  tracking for the Mesa Imagination Vulkan driver. Only zink's
+  `VK_DRIVER_ID_IMAGINATION_OPEN_SOURCE_MESA` case changes. **For the Mali
+  phones (Pixel 6, 6 Pro, 7 Pro, 9a) nothing changes in behaviour.** Only the
+  version string does, which makes Chromium rebuild its GPU cache once.
+- **1:26.2.4-1.4** (`omamobile4`): Mali-G715 model and v11 support backports
+  (`0005` to `0010`).
 
 ## Status
 
@@ -99,9 +110,9 @@ sudo pacman -S --needed base-devel
 gpg --recv-keys 57551DE15B968F6341C248F68D8E31AFC32428A6   # Eric Engestrom, signed 26.2.4
 cd packages/mesa
 makepkg -s                       # pulls the makedepends listed in the PKGBUILD
-sudo pacman -U mesa-1:26.2.4-1.4-aarch64.pkg.tar.zst \
-  vulkan-panfrost-1:26.2.4-1.4-aarch64.pkg.tar.zst \
-  vulkan-mesa-implicit-layers-1:26.2.4-1.4-aarch64.pkg.tar.zst
+sudo pacman -U mesa-1:26.2.4-1.5-aarch64.pkg.tar.zst \
+  vulkan-panfrost-1:26.2.4-1.5-aarch64.pkg.tar.zst \
+  vulkan-mesa-implicit-layers-1:26.2.4-1.5-aarch64.pkg.tar.zst
 ```
 
 Until Panthor exposes `/dev/dri/renderD128`, nothing changes visibly:
