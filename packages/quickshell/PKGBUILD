@@ -15,10 +15,17 @@
 #    USERSPACE-EVALUATION.md). They are now freed after FramesInFlight
 #    rendered frames, or after the device went idle when the scene graph is
 #    invalidated. Drop it once upstream has an equivalent.
-#  - pkgrel 15.1: Omarchy's release plus .1, so it sorts above it.
+#  - pkgrel 15.2: Omarchy's release plus .2, so it sorts above it
+#    (15.1 was the test build of soak-qs-1; 15.2 only adds the pins below).
+#  - Exact Qt versions for the three modules whose private API the binary
+#    uses (Qt_6_PRIVATE_API from libQt6Gui, libQt6Qml, libQt6Quick and
+#    libQt6WaylandClient). Omarchy rebuilds Quickshell on every Qt bump; as
+#    long as this package replaces Omarchy's, a Qt update must stop at this
+#    dependency instead of breaking the shell. Rebuild with the new Qt (and
+#    rebase the patch onto every Omarchy bump) when it does.
 pkgname=quickshell
 pkgver=0.3.2.r7.g2b4501a
-pkgrel=15.1
+pkgrel=15.2
 pkgdesc='Flexible toolkit for making desktop shells with QtQuick'
 arch=(x86_64 aarch64)
 url='https://github.com/quickshell-mirror/quickshell'
@@ -37,10 +44,10 @@ depends=(
   mesa
   pam
   polkit
-  qt6-base
-  qt6-declarative
+  'qt6-base=6.12.1'
+  'qt6-declarative=6.12.1'
   qt6-svg
-  qt6-wayland
+  'qt6-wayland=6.12.1'
   wayland
 )
 makedepends=(
