@@ -68,17 +68,19 @@ Built twice with work/oma-gpu-build/kmod/build-powervr-ko.sh to the same
 file, which in the same setup rebuilds 1c0d378ac to fc4cc640:
 - powervr.ko, sha256 73b1188c53c79b156ec75041ff1fa84e54470ed2b7844db670a029fb7a66b550;
   rango-gpu-prep pins it and its loaded build-id note (27a952bf...).
-Building (0.1.0-5): 0.1.0-4.2 (the boot preparation below and the RT-stall
+Building (0.1.0-6): 0.1.0-4.2 (the boot preparation below and the RT-stall
 module's boot parts) with the powervr.ko of linux-omamobile
-rango-wip/pvr-laguna-3.4 2a992d719: 0.1.0-4.2's module (the RT-stall fix,
-cached MMU page tables) plus the Laguna quirks LGA3 to LGA6 (Laguna depth
-and stencil, colour attachments, multisampled render jobs and TDM transfer
-jobs, each opted into by the ICD) and the depth and stencil clear values
-for every fragment job. The same file as the tested 0.1.0-3.4 and
-0.1.0-4.4 test builds, without their reset dumps. Built twice with ops/kernel/build-powervr-ko.sh
-(hub) to the same file:
-- powervr.ko, sha256 064d438e22e3f15d3dcf0414aec337f1eb8bd52e85b304e03b9d33ceaa4bfaf0;
-  rango-gpu-prep pins it and its loaded build-id note (4c5e4b2b...).
+rango-wip/pvr-laguna-3.4-tdmctx-1 ca36de013: 0.1.0-4.2's module (the
+RT-stall fix, cached MMU page tables) plus the Laguna quirks LGA3 to LGA6
+(Laguna depth and stencil, colour attachments, multisampled render jobs and
+TDM transfer jobs, each opted into by the ICD), the depth and stencil clear
+values for every fragment job, and Laguna transfer contexts created without
+a context state (as DDK 26.1). ca36de013 is 2a992d719 (0.1.0-5's module)
+plus 56ed51774, the tree of 0.1.0-4.11's first commit, without the reset
+dumps. It replaces 0.1.0-5, which was never installed. Built twice with
+ops/kernel/build-powervr-ko.sh (hub) to the same file:
+- powervr.ko, sha256 aee0b9c4e7a100a189f1de902877d9c96ba1d5702f8ba6b520f9d16985f7f100;
+  rango-gpu-prep pins it and its loaded build-id note (16ef0f46...).
 
 Boot preparation (0.1.0-4)
 --------------------------
