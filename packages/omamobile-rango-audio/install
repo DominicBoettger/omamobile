@@ -1,0 +1,20 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+cd "$(dirname "$0")"
+root=${1:?package root}
+[[ $root == /* && $root != / ]]
+source ./limits
+[[ $max_gain =~ ^[1-6]$ && $max_pcm =~ ^[0-9]{1,3}$ ]] && (( 10#$max_pcm <= 817 )) || exit 1
+lib=$root/usr/lib
+share=$root/usr/share
+install -Dm755 start "$lib/omamobile/rango-audio"
+install -Dm644 limits "$lib/omamobile/rango-audio.limits"
+install -Dm644 rango-audio.service "$lib/systemd/system/omamobile-rango-audio.service"
+install -Dm644 wireplumber.conf "$share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf"
+install -d "$lib/modprobe.d"
+echo "options snd-soc-cs35l43 max_gain=$max_gain max_pcm=$max_pcm" > "$lib/modprobe.d/omamobile-rango-audio.conf"
+ucm=$share/alsa/ucm2
+install -Dm644 lga-aoc-audio.conf "$ucm/conf.d/lga-aoc-audio/lga-aoc-audio.conf"
+install -d "$ucm/Google/rango"
+sed -e "s/@GAIN@/$max_gain/g" -e "s/@PCM@/$max_pcm/g" HiFi.conf > "$ucm/Google/rango/HiFi.conf"

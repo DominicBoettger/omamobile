@@ -1,0 +1,53 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+root=$tmp/root
+./install "$root"
+cd "$root"
+diff -u - <(find usr -type f | LC_ALL=C sort) <<'FILES'
+usr/lib/modprobe.d/omamobile-rango-audio.conf
+usr/lib/omamobile/rango-audio
+usr/lib/omamobile/rango-audio.limits
+usr/lib/systemd/system/omamobile-rango-audio.service
+usr/share/alsa/ucm2/Google/rango/HiFi.conf
+usr/share/alsa/ucm2/conf.d/lga-aoc-audio/lga-aoc-audio.conf
+usr/share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf
+FILES
+[[ -x usr/lib/omamobile/rango-audio ]]
+source usr/lib/omamobile/rango-audio.limits
+grep -Fxq "options snd-soc-cs35l43 max_gain=$max_gain max_pcm=$max_pcm" usr/lib/modprobe.d/*.conf
+wp=usr/share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf
+grep -q 'api.alsa.soft-mixer = true' "$wp"
+if command -v spa-json-dump >/dev/null; then spa-json-dump "$wp" >/dev/null; fi
+echo 'ok - staged files and mixer policy'
+u=$root/usr/share/alsa/ucm2
+hifi=$u/Google/rango/HiFi.conf
+[[ $(grep -c "Digital PCM Volume' $max_pcm\"" "$hifi") == 3 ]]
+[[ $(grep -c "Amp Gain' $max_gain\"" "$hifi") -ge 1 ]]
+[[ $(grep -c "R AMP Enable Switch' on" "$hifi") == 1 ]]
+if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
+  cp -r /usr/share/alsa/ucm2/{ucm.conf,lib} "$u"
+  mkdir "$u/conf.virt.d"
+  master=$u/conf.d/lga-aoc-audio/lga-aoc-audio.conf
+  virtual=$u/conf.virt.d/rangotest.conf
+  sed -i 's/${CardId}/0/g' "$hifi"
+  ucm() { ALSA_CONFIG_UCM2=$u alsaucm -c rangotest "$@"; }
+  cp "$master" "$virtual"
+  if ucm list _verbs 2>/dev/null | grep -q HiFi; then exit 1; fi
+  sed -E 's/[$][$][{]sys:[^}]*[}]/Y/' "$master" > "$virtual"
+  [[ $(ucm list _verbs) == *HiFi* ]]
+  devices=$(ucm list _devices/HiFi)
+  for dev in Speaker Earpiece Mic; do [[ $devices == *"$dev"* ]]; done
+  [[ $(ucm get PlaybackPCM/Speaker/HiFi) == *hw:0,0 ]]
+  [[ $(ucm get PlaybackPCM/Earpiece/HiFi) == *hw:0,0 ]]
+  [[ $(ucm get CapturePCM/Mic/HiFi) == *hw:0,0 ]]
+  [[ $(ucm get PlaybackPriority/Speaker/HiFi | cut -d= -f2) -gt $(ucm get PlaybackPriority/Earpiece/HiFi | cut -d= -f2) ]]
+  echo 'ok - alsaucm HiFi, playback routes, priority and capture'
+else
+  echo 'skip - alsaucm or alsa-ucm-conf unavailable'
+fi
+cd - >/dev/null
+bash test/boot "$root"

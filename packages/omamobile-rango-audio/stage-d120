@@ -1,0 +1,28 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host only. Check the kernel owner's three external modules before staging
+# a fresh updates tree for the release bundle. No depmod on the build host.
+set -euo pipefail
+[[ $# == 4 ]] || { echo "usage: $0 NEW_ROOT CARD.ko CODEC.ko SPI18.ko" >&2; exit 2; }
+release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
+out=$1
+[[ ! -e $out && ! -L $out ]] || { echo "need a new output directory" >&2; exit 2; }
+check_module() {
+  local name=$1 file=$2 param
+  shift 2
+  [[ $(modinfo -F name "$file") == "${name//-/_}" ]] || { echo "$name: wrong module" >&2; exit 1; }
+  [[ $(modinfo -F vermagic "$file") == "$release SMP preempt mod_unload aarch64" ]] ||
+    { echo "$name: wrong d120 vermagic" >&2; exit 1; }
+  for param; do
+    modinfo -F parmtype "$file" | grep -q "^$param:" || { echo "$name: missing $param" >&2; exit 1; }
+  done
+}
+check_module spi18-enable "$4"
+check_module snd-soc-cs35l43 "$3" max_gain max_pcm
+check_module snd-soc-lga-aoc "$2" amp_interlock tdm0_amps playback_service capture_service
+mkdir "$out"
+dest=$out/usr/lib/modules/$release/updates
+install -Dm644 "$2" "$dest/snd-soc-lga-aoc.ko"
+install -Dm644 "$3" "$dest/snd-soc-cs35l43.ko"
+install -Dm644 "$4" "$dest/spi18-enable.ko"
+(cd "$dest" && sha256sum ./*.ko)

@@ -1,0 +1,81 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+set -euo pipefail
+root=${1:?fixture}
+[[ -d $root/usr/lib/omamobile && $root != / && ! -e $root/sys ]]
+source "$root/usr/lib/omamobile/rango-audio"
+source "$root/usr/lib/omamobile/rango-audio.limits"
+release=test
+dt=$root/sys/firmware/devicetree/base
+spi=$dt/soc/spi@db13000
+aoc=$dt/soc/aoc@9000000
+dbg=$root/sys/kernel/debug/lga-aoc
+card=$root/sys/module/snd_soc_lga_aoc/parameters
+codec=$root/sys/module/snd_soc_cs35l43/parameters
+bus=$root/sys/bus/spi
+mkdir -p "$aoc" "$dbg" "$card" "$codec" "$root/run" "$root/lib/firmware/google" "$bus/drivers/cs35l43"
+printf 'google,lga-rango\0google,lga\0' > "$dt/compatible"
+printf 'okay\0' > "$aoc/status"
+printf 'google/aoc-rango.bin\0' > "$aoc/firmware-name"
+mkdir "$spi"
+printf 'disabled\0' > "$spi/status"
+for i in 0 1; do
+  node=$spi/cs35l43@$i
+  d=$bus/devices/spi8.$i
+  mkdir -p "$node" "$d"
+  printf 'cirrus,cs35l43\0' > "$node/compatible"
+  printf 'okay\0' > "$node/status"
+  printf '\0\0\x0f\xa0' > "$node/cirrus,bst-ipk-ma"
+  ln -s "$node" "$d/of_node"
+  ln -s "$bus/drivers/cs35l43" "$d/driver"
+done
+echo offline > "$dbg/services"
+echo 'gsa_aoc_state: 0 (inactive)' > "$dbg/info"
+echo Y > "$card/tdm0_amps"
+echo audio_playback1 > "$card/playback_service"
+echo audio_capture0 > "$card/capture_service"
+echo "$max_gain" > "$codec/max_gain"
+echo "$max_pcm" > "$codec/max_pcm"
+echo fixture > "$root/lib/firmware/google/aoc-rango.bin"
+digest=$(sha256sum "$root/lib/firmware/google/aoc-rango.bin" | cut -d' ' -f1)
+modprobe() { echo "$1" >> "$root/modules"; }
+sleep() { :; }
+timeout() {
+  shift
+  [[ ${!#} == "$dbg/load" || ${!#} == "$dbg/start" ]]
+  "$@"
+  if [[ ${!#} == "$dbg/start" ]]; then
+    printf 'services: 4\n  0 audio_output_control\n  1 audio_input_control\n  2 audio_playback1\n  3 audio_capture0\n' > "$dbg/services"
+    mkdir -p "$root/proc/asound/lgaaocaudio"/pcm0{p,c}
+  fi
+}
+reject() {
+  if (boot) 2>"$root/error"; then echo "unexpected success: $1"; exit 1; fi
+  grep -Fq "$1" "$root/error" || { cat "$root/error"; exit 1; }
+  [[ ! -e $dbg/load && ! -e $dbg/start ]]
+}
+reject amp_interlock
+echo Y > "$card/amp_interlock"
+echo 818 > "$codec/max_pcm"
+reject max_pcm
+echo "$max_pcm" > "$codec/max_pcm"
+echo 7 > "$codec/max_gain"
+reject max_gain
+echo "$max_gain" > "$codec/max_gain"
+echo audio_playback0 > "$card/playback_service"
+reject playback_service
+echo audio_playback1 > "$card/playback_service"
+mkdir -p "$root/lib/firmware/updates/google"
+touch "$root/lib/firmware/updates/google/aoc-rango.bin"
+reject mismatch
+rm "$root/lib/firmware/updates/google/aoc-rango.bin"
+mv "$d/driver" "$d/unbound"
+reject amps_bound
+mv "$d/unbound" "$d/driver"
+: > "$root/modules"
+boot
+[[ $(cat "$root/modules") == $'snd-soc-lga-aoc\nsnd-soc-wm-adsp\nsnd-soc-cs35l43\nspi18-enable' ]]
+[[ $(cat "$dbg/load") == google/aoc-rango.bin && $(cat "$dbg/start") == 1 ]]
+if (boot) 2>"$root/error"; then exit 1; fi
+grep -q 'already in use' "$root/error"
+echo 'ok - simulated d120 boot, old driver, EP, caps, firmware override, missing amp, repeat start'
