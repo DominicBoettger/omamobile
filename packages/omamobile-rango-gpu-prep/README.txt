@@ -96,6 +96,14 @@ at the reset (16 dwords of the PDS data segment, 32 dwords of the USC code
 its DOUTU starts). For diagnosis runs only; the way back is 0.1.0-6.
 - powervr.ko, sha256 e93cc1762cc9766026dbaadfc1fa3dda59f967a433df776ae92a15a2f0d52dd4;
   rango-gpu-prep pins it and its loaded build-id note (18c2fc60...).
+Building (0.1.0-6.3, test build): 0.1.0-6.2 with the powervr.ko of
+linux-omamobile rango-wip/pvr-laguna-3.4-zlstw-1 d856e348d: 9c020556b, a
+comment move (36e264728) and a ZLS check that also takes stock's twiddled
+depth/stencil plane (word 0 bit 22, power-of-two log2 sizes, word 2 zero).
+For diagnosis runs only (a 4x depth/stencil store in stock's layout); the
+way back is 0.1.0-6.
+- powervr.ko, sha256 4385407f50afbc195344ad83a85a158f2a7d41eb1240524237b80266eec21ac9;
+  rango-gpu-prep pins it and its loaded build-id note (c5a6ea8a...).
 
 Boot preparation (0.1.0-4)
 --------------------------
