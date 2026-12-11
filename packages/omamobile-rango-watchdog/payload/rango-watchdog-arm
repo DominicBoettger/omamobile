@@ -1,0 +1,27 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Arm systemd's runtime watchdog on the Rango cl1 watchdog, only when it is
+# safe: /dev/watchdog1 must be 200c5000 and its driver must advertise
+# WDIOF_KEEPALIVEPING (0x8000), so that systemd's WDIOC_KEEPALIVE works.
+# Reads sysfs only; never opens a watchdog device itself.
+# Prints one WATCHDOG_ARM= line (armed, skipped <why>, failed <why>).
+# Environment for tests: ROOT (sysfs/dev prefix), BUSCTL (the busctl binary).
+set -uo pipefail
+ROOT=${ROOT:-} BUSCTL=${BUSCTL:-busctl}
+DEV=watchdog1 ADDR=200c5000 USEC=30000000   # 30 s, the DT timeout of cl1
+d=$ROOT/sys/class/watchdog/$DEV
+say() { echo "WATCHDOG_ARM=$*"; }
+[[ -d $d ]] || { say "skipped no $DEV"; exit 0; }
+dev=$(basename "$(readlink -f "$d/device")")
+[[ $dev == "$ADDR.watchdog" ]] || { say "skipped $DEV is $dev, not $ADDR"; exit 0; }
+opt=$(cat "$d/options" 2>/dev/null) || { say "skipped no options"; exit 0; }
+[[ $opt =~ ^0x[0-9a-fA-F]+$ ]] || { say "skipped options '$opt'"; exit 0; }
+(( opt & 0x8000 )) || { say "skipped no keepalive (options $opt)"; exit 0; }
+[[ -c $ROOT/dev/$DEV ]] || { say "skipped no /dev/$DEV"; exit 0; }
+"$BUSCTL" set-property org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+  org.freedesktop.systemd1.Manager RuntimeWatchdogUSec t "$USEC" \
+  || { say "failed set-property"; exit 1; }
+got=$("$BUSCTL" get-property org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+  org.freedesktop.systemd1.Manager RuntimeWatchdogUSec) || { say "failed get-property"; exit 1; }
+[[ $got == "t $USEC" ]] || { say "failed read back '$got'"; exit 1; }
+say "armed $DEV $ADDR options=$opt runtime=${USEC}us"

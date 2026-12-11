@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: MIT
+pkgname=omamobile-rango-watchdog
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Rango d120: systemd runtime and reboot watchdog on the reset watchdog (cl1), soft lockups panic'
+arch=(any)
+url='https://github.com/freesilicon/omamobile'
+license=(MIT)
+depends=(bash systemd omamobile-device-rango)
+
+package() {
+    install -Dm644 "$startdir/payload/50-rango-watchdog.conf" "$pkgdir/usr/lib/systemd/system.conf.d/50-rango-watchdog.conf"
+    install -Dm644 "$startdir/payload/50-rango-softlockup.conf" "$pkgdir/usr/lib/sysctl.d/50-rango-softlockup.conf"
+    install -Dm755 "$startdir/payload/rango-watchdog-arm" "$pkgdir/usr/lib/omamobile/rango-watchdog/rango-watchdog-arm"
+    install -Dm644 "$startdir/payload/rango-watchdog-arm.service" "$pkgdir/usr/lib/systemd/system/rango-watchdog-arm.service"
+    # Pulled in by this link only (the unit is static).
+    install -d "$pkgdir/usr/lib/systemd/system/multi-user.target.wants"
+    ln -s ../rango-watchdog-arm.service "$pkgdir/usr/lib/systemd/system/multi-user.target.wants/rango-watchdog-arm.service"
+    install -Dm644 "$startdir/README.txt" "$pkgdir/usr/share/doc/$pkgname/README.txt"
+    install -Dm644 "$startdir/MIT" "$pkgdir/usr/share/licenses/$pkgname/MIT"
+}

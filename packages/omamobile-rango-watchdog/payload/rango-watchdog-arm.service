@@ -1,0 +1,10 @@
+[Unit]
+Description=Arm systemd's runtime watchdog on the Rango reset watchdog (cl1)
+Documentation=file:///usr/share/doc/omamobile-rango-watchdog/README.txt
+After=dbus.service
+ConditionPathExists=/sys/class/watchdog/watchdog1
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/omamobile/rango-watchdog/rango-watchdog-arm
+RemainAfterExit=yes
