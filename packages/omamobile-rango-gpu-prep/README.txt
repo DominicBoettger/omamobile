@@ -104,6 +104,14 @@ For diagnosis runs only (a 4x depth/stencil store in stock's layout); the
 way back is 0.1.0-6.
 - powervr.ko, sha256 4385407f50afbc195344ad83a85a158f2a7d41eb1240524237b80266eec21ac9;
   rango-gpu-prep pins it and its loaded build-id note (c5a6ea8a...).
+Building (0.1.0-6.4, test build): 0.1.0-6.3 with the powervr.ko of
+linux-omamobile rango-wip/pvr-laguna-3.4-zlspitch-1 fe6a8ade2: d856e348d
+plus a ZLS check that takes a linear depth/stencil pitch only in 8-pixel
+steps (the store rounds it up to 8 pixels; stock aligns it so). For
+diagnosis and gate runs with an ICD that aligns the pitch; the way back is
+0.1.0-6.
+- powervr.ko, sha256 d27a68749ba4a406e28c100c2939027d7a908906d7c75861775c882e1163749b;
+  rango-gpu-prep pins it and its loaded build-id note (b95f220a...).
 
 Boot preparation (0.1.0-4)
 --------------------------
