@@ -81,6 +81,14 @@ dumps. It replaces 0.1.0-5, which was never installed. Built twice with
 ops/kernel/build-powervr-ko.sh (hub) to the same file:
 - powervr.ko, sha256 aee0b9c4e7a100a189f1de902877d9c96ba1d5702f8ba6b520f9d16985f7f100;
   rango-gpu-prep pins it and its loaded build-id note (16ef0f46...).
+Building (0.1.0-6.1, test build): 0.1.0-6 with the powervr.ko of
+linux-omamobile rango-wip/pvr-laguna-3.4-tdm-1 c933f6967: ca36de013's tree
+(0.1.0-6's module) plus 1d1fdcbae and c933f6967, which log a Laguna TDM or
+fragment job the firmware resets (firmware state, CDM/SPU, PDS/USC, USC
+checksum, firmware trace; with a limit). The same file as 0.1.0-4.11's
+module. For diagnosis runs only; the way back is 0.1.0-6.
+- powervr.ko, sha256 40a0d5565af138b8bcaba6901ab8e974ed6cb1f1ccc2ee8d73d77d7a1c47e749;
+  rango-gpu-prep pins it and its loaded build-id note (1d82c8b5...).
 
 Boot preparation (0.1.0-4)
 --------------------------
