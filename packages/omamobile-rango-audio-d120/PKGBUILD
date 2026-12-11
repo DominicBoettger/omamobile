@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+# Local B3 build inputs from stage-d120 at Linux 57710f590 plus the
+# matching late-enable helper. Supply all three .ko files via SRCDEST.
+pkgname=omamobile-rango-audio-d120
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Pixel 10 Pro Fold audio modules for the d120 kernel"
+arch=(aarch64)
+url="https://github.com/derekross/omamobile"
+license=(GPL-2.0-only)
+depends=(kmod omamobile-rango-audio)
+options=(!strip !debug)
+_release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
+source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
+noextract=("${source[@]}")
+sha256sums=(
+  1ed97d644d79e064c3981743689eb847bf7eec1d59160be3a51b9576f61485bc
+  53e83cd3c0ed1dca4d8192ebb0f18327d17695c9f55c9968a626376b3ee55e9e
+  8ade197e448ba5089047406b335fea88116cd919d808bffb7f27813ffa520a90
+)
+
+package() {
+  install -Dm644 -t "$pkgdir/usr/lib/modules/$_release/updates" "${source[@]}"
+}
