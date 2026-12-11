@@ -81,6 +81,19 @@ dumps. It replaces 0.1.0-5, which was never installed. Built twice with
 ops/kernel/build-powervr-ko.sh (hub) to the same file:
 - powervr.ko, sha256 aee0b9c4e7a100a189f1de902877d9c96ba1d5702f8ba6b520f9d16985f7f100;
   rango-gpu-prep pins it and its loaded build-id note (16ef0f46...).
+Building (0.1.0-7): 0.1.0-6 with the powervr.ko of linux-omamobile
+rango-wip/pvr-laguna-3.4-zlspitch-rel-1 4080a16d2: ca36de013 (0.1.0-6's
+module) plus a ZLS check that takes a linear depth/stencil pitch only in
+8-pixel steps. The ZLS stores a linear plane with its pitch rounded up to
+8 pixels and overran the plane into the next allocation (r7diag-7); stock
+aligns every depth/stencil pitch to 8 pixels. A misaligned pitch is refused
+with -EINVAL and logged, rate limited: 'Laguna ZLS refused: linear pitch
+<n> px not a multiple of 8 (comm=<process>)'. Needs an ICD that aligns the
+pitch (session 0.1.0-7.5); with session 0.1.0-7's ICD such renders are
+refused. Built twice with ops/kernel/build-powervr-ko.sh (hub) to the same
+file:
+- powervr.ko, sha256 9f404a4488c78bb6e72470f18a7de298e99b42d95b0f5c6d3bdb1235cda0013a;
+  rango-gpu-prep pins it and its loaded build-id note (38f84b0a...).
 
 Boot preparation (0.1.0-4)
 --------------------------
