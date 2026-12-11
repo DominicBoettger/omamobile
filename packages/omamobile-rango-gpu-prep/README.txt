@@ -89,6 +89,13 @@ checksum, firmware trace; with a limit). The same file as 0.1.0-4.11's
 module. For diagnosis runs only; the way back is 0.1.0-6.
 - powervr.ko, sha256 40a0d5565af138b8bcaba6901ab8e974ed6cb1f1ccc2ee8d73d77d7a1c47e749;
   rango-gpu-prep pins it and its loaded build-id note (1d82c8b5...).
+Building (0.1.0-6.2, test build): 0.1.0-6.1 with the powervr.ko of
+linux-omamobile rango-wip/pvr-laguna-3.4-eotdump-1 9c020556b: c933f6967
+plus a fragment reset dump of the end-of-tile program as the GPU reads it
+at the reset (16 dwords of the PDS data segment, 32 dwords of the USC code
+its DOUTU starts). For diagnosis runs only; the way back is 0.1.0-6.
+- powervr.ko, sha256 e93cc1762cc9766026dbaadfc1fa3dda59f967a433df776ae92a15a2f0d52dd4;
+  rango-gpu-prep pins it and its loaded build-id note (18c2fc60...).
 
 Boot preparation (0.1.0-4)
 --------------------------
