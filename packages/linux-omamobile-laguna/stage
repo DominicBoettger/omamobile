@@ -14,7 +14,9 @@
 #   modules-<release>.tar.zst          the modules as installed, <release>/... inside
 #   PAIR                               KEY=value lines naming the build:
 #       RELEASE=<release>  COMMIT=<40 hex>  TAG=<tag>
-#       NOTES_SHA256=<sha256 of /sys/kernel/notes>  BOOT_IMG_SHA256=<sha256>
+#       NOTES_SHA256=<sha256 of /sys/kernel/notes, vmlinux's .notes bytes>
+#       BOOT_IMG_SHA256=<sha256 of boot.img padded to the 64 MiB boot_b
+#       partition, as the device step pins and flashes it>
 #
 # The source is a clean checkout (KERNEL_DIR) of a Rango tag,
 # rango-tested/laguna-*, that the fork (LINUX_LAGUNA_REMOTE, default
