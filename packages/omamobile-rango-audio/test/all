@@ -21,6 +21,10 @@ source usr/lib/omamobile/rango-audio.limits
 grep -Fxq "options snd-soc-cs35l43 max_gain=$max_gain max_pcm=$max_pcm" usr/lib/modprobe.d/*.conf
 wp=usr/share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf
 grep -q 'api.alsa.soft-mixer = true' "$wp"
+[[ $(grep -c "api.alsa.headroom" "$wp") == 1 ]]
+grep -Fxq "        api.alsa.headroom = 960" "$wp"
+grep -Fxq "        api.alsa.period-num = 6" "$wp"
+grep -Fxq "        api.alsa.period-num = 4" "$wp"
 if command -v spa-json-dump >/dev/null; then spa-json-dump "$wp" >/dev/null; fi
 echo 'ok - staged files and mixer policy'
 u=$root/usr/share/alsa/ucm2

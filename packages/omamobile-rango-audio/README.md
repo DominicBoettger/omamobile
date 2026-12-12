@@ -78,3 +78,26 @@ fresh session. Explicit user choices and saved defaults can override them.
    and restore the prior matched kernel, DT, module tree, package and
    firmware setup through the executor's approved rollback. Do not
    unload the running stack or restart AoC. Confirm the prior baseline.
+
+## Quiet rc2 playback timing
+
+The Rango client policy adds 960 frames of playback headroom and uses
+six 480-frame periods at 48 kHz. This is our own choice for PipeWire
+1.6.12. The reference geometry is four periods of 480 frames. Capture
+keeps that geometry. Keep timer scheduling, no start delay, write
+access and the ordinary ALSA underrun stop threshold. An extra start
+still fails the playback test.
+
+With a 480-frame graph quantum, SPA queues 1,440 silent frames and
+the first 480-frame write before start. This gives 1,920 frames
+(40 ms), twice the previous initial fill and 20 ms more latency.
+A four-period buffer with the same headroom could lose part of a write.
+The six-period buffer fits inside the 4,096-frame EP1 ring.
+
+The EP1 SPA event model with the six-period override returned zero
+underruns, short reads and lost writes across 640 cases. Minimum
+remaining fill was 960 frames (20 ms), twice the nominal 10 ms pointer
+tick. In 320 stress cases with 3 ms graph time and 3 ms jitter the
+minimum fell to 624 frames (13 ms), with zero failures. These are
+model results. Check the actual sink properties, trigger pair, both
+amplifiers, loopback and restored volume on hardware before acceptance.
