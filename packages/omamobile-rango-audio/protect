@@ -17,7 +17,7 @@ MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')
 DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
-PIN = 'feaed2643501d093def191f4f91f79f543ac46b92fd69dd5667015a99efe34ab'
+PIN = 'e60c3eb8a246b07ab7d9e4a12aad8e18bb6cfcf592d5d90f905694f970b7d7ff'
 ASSETS = {
     'cs35l43-dsp1-spk-prot.wmfw':
         '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
@@ -139,8 +139,8 @@ def ready():
             return False
         dev, = matches
         require((dev / 'protection').read_text() ==
-                f'fw=1820d6 version=071d01 model=323 cal=written delta={side + 3} '
-                'media=validated booted=1 running=1 playing=0\n')
+                'fw=1820d6 version=071d01 model=323 pm=compared '
+                'booted=1 running=0 playing=0\n')
     return True
 
 
@@ -188,6 +188,6 @@ if __name__ == '__main__':
         else:
             require(len(sys.argv) == 1)
             start()
-            print('RANGO_PRELOAD=PASS')
+            print('RANGO_PRELOAD=OBSERVED')
     except Exception:
         sys.exit('RANGO_PRELOAD=STOP')
