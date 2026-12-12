@@ -155,13 +155,21 @@ def records(fd):
 
 def evidence(previous, rows):
     result = []
+    ceilings = [
+        f'cs35l43 spi2.{side}: ceiling: Amp Gain 6 (was 19), Digital PCM Volume 817 '
+        '(was 817), bypass only' for side in range(2)
+    ]
     for seq, body in rows:
         require(seq == previous + 1)
         previous = seq
-        if re.search(rb'cs35l43|lga[-_]aoc', body, re.I):
+        if ceilings and body == ceilings[0].encode():
+            ceilings.pop(0)
+            continue
+        if re.search(rb'cs35l43|spi18|lga[-_]aoc', body, re.I):
             require(not re.search(rb'failed|fault|error(?![=]0 )|PMU|PCM|trigger|warn', body, re.I))
         if b'standby ' not in body:
             continue
+        require(not ceilings)
         i = len(result)
         if i < 2:
             prefix = f'cs35l43 spi2.{i}: '.encode()
