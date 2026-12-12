@@ -24,16 +24,9 @@ TTY = "/dev/ttyGS0"
 CONSOLE_CGROUP = f"0::/system.slice/{CONSOLE}"
 RUN = Path("/run/rango-fastboot-native")
 STATE = RUN / "root.json"
-# The paired builds' kernel notes: the running d120 DSI kernel (boot.img
-# 1d342241) and the combined kernel step's d120 kernel with the watchdog
-# keepalive and the lga-aoc core API (boot.img 4c490743). Both, so that this
-# release works under the old kernel before the flash and under the new one
-# after it, and the way back stays open; the next release keeps only the new.
+# The paired build's kernel notes: the d120 kernel with the watchdog
+# keepalive and the lga-aoc core API (boot.img 4c490743).
 PAIRED_NOTES = (
-    bytes.fromhex(
-        "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-        "00040000001400000003000000474e5500e2943859c55e158611722770ca2117f015a03807"
-    ),
     bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
         "00040000001400000003000000474e5500533e20e392a22c3561eadde417c45dd597ae61d7"
@@ -55,6 +48,14 @@ RFKILL_UNITS = ("systemd-rfkill.socket", "systemd-rfkill.service")
 RFKILL_MARKER = "rfkill-inhibit"
 RFKILL_DROPIN = "90-rango-maintenance.conf"
 RFKILL_DROPIN_HASH = "a5d54f2104cefe42bb236ae500cc105608b7e792b6feb35fa5f2694eed866892"
+# rango-watchdog-arm arms PID 1's runtime watchdog on watchdog1 at boot over
+# systemd's D-Bus Manager interface; a request takes it off over the same
+# interface while the system bus still runs.
+MANAGER = ("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager")
+WATCHDOG_DEVICE = 's "/dev/watchdog1"'
+RUNTIME_OFF = "t 0"
+RUNTIME_ARMED = "t 30000000"
+WATCHDOG_NODES = ["watchdog@200c4000", "watchdog@200c5000"]
 RFKILL_FRAGMENTS = {
     "systemd-rfkill.socket": "5cda320376c6bcb9c5b75637d01507ece1100b0d352dd5be2bc0416c2a63e2af",
     "systemd-rfkill.service": "67b1a02491c8bd69f79c474e7aa0c9d5b7de91e1e0d2032ee6b790859838d548",
@@ -233,19 +234,62 @@ class Machine:
             require(not os.path.lexists(name), "modem driver/node/boot latch present")
         require(not any(task[4] in MODEM_NAMES for task in self.tasks()), "modem process still active")
 
-    def watchdogs_idle(self, watchdogs=Path("/sys/class/watchdog")):
-        require(self.ctl("show", "--property=RuntimeWatchdogUSec", "--value") in {"0", "0us"},
-                "PID 1 has a runtime watchdog")
+    def manager_property(self, name):
+        return subprocess.run(["/usr/bin/busctl", "get-property", *MANAGER, name], check=True,
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+
+    def set_runtime_watchdog_off(self):
+        subprocess.run(["/usr/bin/busctl", "set-property", *MANAGER, "RuntimeWatchdogUSec", "t", "0"],
+                       check=True, capture_output=True, text=True, timeout=5)
+
+    def watchdog_states(self, watchdogs):
         params = "/sys/module/watchdog/parameters"
         args = self.text("/proc/cmdline").split()
         require(not any(arg.startswith(("watchdog.open_timeout=", "watchdog.handle_boot_enabled=")) for arg in args) and
                 self.text(f"{params}/handle_boot_enabled").strip() == "Y" and
                 self.text(f"{params}/open_timeout").strip() == "0", "indefinite kernel watchdog handling unconfirmed")
-        nodes = []
+        states, nodes = {}, []
         for dev in watchdogs.glob("watchdog*"):
             nodes.append((dev / "device/of_node").resolve(strict=True).name)
-            require((dev / "state").read_text().strip() == "inactive", f"{dev.name} is userspace-active or unknown")
-        require(sorted(nodes) == ["watchdog@200c4000", "watchdog@200c5000"], "Rango watchdog inventory incomplete")
+            states[dev.name] = (dev / "state").read_text().strip()
+        require(sorted(nodes) == WATCHDOG_NODES, "Rango watchdog inventory incomplete")
+        return states
+
+    def watchdogs_ready(self, watchdogs=Path("/sys/class/watchdog")):
+        """Before a request: no watchdog but PID 1's runtime watchdog on
+        watchdog1, either off or armed by rango-watchdog-arm."""
+        require(self.manager_property("WatchdogDevice") == WATCHDOG_DEVICE, "unexpected PID 1 watchdog device")
+        runtime = self.manager_property("RuntimeWatchdogUSec")
+        require(runtime in {RUNTIME_OFF, RUNTIME_ARMED}, "PID 1's runtime watchdog is neither off nor armed at 30 s")
+        expected = "active" if runtime == RUNTIME_ARMED else "inactive"
+        require(self.watchdog_states(watchdogs) == {"watchdog0": "inactive", "watchdog1": expected},
+                "a watchdog is userspace-active or unknown")
+        return runtime == RUNTIME_ARMED
+
+    def watchdogs_idle(self, watchdogs=Path("/sys/class/watchdog")):
+        require(self.ctl("show", "--property=RuntimeWatchdogUSec", "--value") in {"0", "0us"},
+                "PID 1 has a runtime watchdog")
+        for name, state in self.watchdog_states(watchdogs).items():
+            require(state == "inactive", f"{name} is userspace-active or unknown")
+
+    def disarm_runtime_watchdog(self, watchdogs=Path("/sys/class/watchdog"), tries=20):
+        """Take PID 1's runtime watchdog off for the Linux to Fastboot path.
+        systemd stops watchdog1 through the watchdog core; nothing arms it
+        again before the next boot's rango-watchdog-arm. The reboot watchdog
+        is not touched."""
+        reboot = self.manager_property("RebootWatchdogUSec")
+        if self.watchdogs_ready(watchdogs):
+            self.set_runtime_watchdog_off()
+        require(self.manager_property("RuntimeWatchdogUSec") == RUNTIME_OFF, "runtime watchdog read back not 0")
+        for attempt in range(tries):
+            try:
+                self.watchdogs_idle(watchdogs)
+                break
+            except Refused:
+                if attempt == tries - 1:
+                    raise
+                time.sleep(0.25)
+        require(self.manager_property("RebootWatchdogUSec") == reboot, "reboot watchdog changed")
 
     def quiet_jobs(self):
         require(not self.ctl("list-jobs", "--no-legend"), "systemd still has pending jobs")
@@ -456,7 +500,7 @@ def run(machine, action):
     if action == "prepare":
         machine.console_available()
         machine.idle_modem()
-        machine.watchdogs_idle()
+        machine.watchdogs_ready()
         machine.quiet_jobs()
         machine.ctl("start", CONSOLE)
         require(machine.active_units(CONSOLE) == [CONSOLE], "maintenance console did not start")
@@ -485,11 +529,14 @@ def run(machine, action):
     for name in ("return-outcome.json", "return-resume.json"):
         (RUN / name).unlink(missing_ok=True)
     machine.idle_modem()
-    machine.watchdogs_idle()
+    machine.watchdogs_ready()
     machine.quiet_jobs()
     root = machine.root(before_drain=True)
     require(root.is_mode("rw") or root.is_mode("ro"), "root mount and superblock have different write modes")
     machine.verify_rfkill_conditions()
+    # The last check before the first change: the isolation below stops the
+    # system bus, and the drain's watchdog gate then requires it off.
+    machine.disarm_runtime_watchdog()
     record = {"boot": boot, "mount": root.identity, "flags": root.flags, "was_rw": root.is_mode("rw"),
               "rfkill_inhibit": secrets.token_hex(32)}
     save_state(record)

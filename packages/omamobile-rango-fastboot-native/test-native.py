@@ -36,6 +36,7 @@ class Fixture:
         self.fault = None
         self.modem = False
         self.watchdog = False
+        self.armed = True
         self.swap = False
         self.survivors = False
         self.peer_active = False
@@ -60,8 +61,19 @@ class Fixture:
         if self.modem:
             raise Refused("modem state")
 
-    def watchdogs_idle(self):
+    def watchdogs_ready(self):
         if self.watchdog:
+            raise Refused("watchdog active")
+        return self.armed
+
+    def disarm_runtime_watchdog(self):
+        self.events.append(("disarm",))
+        if self.fault == "disarm":
+            raise Refused("runtime watchdog read back not 0")
+        self.armed = False
+
+    def watchdogs_idle(self):
+        if self.watchdog or self.armed:
             raise Refused("watchdog active")
 
     def quiet_jobs(self):
@@ -145,7 +157,7 @@ class NativeTests(unittest.TestCase):
     def test_positive_drain_sync_remount_then_exact_restart2(self):
         with self.assertRaises(HandedToKernel):
             run(self.m, "request")
-        self.assertEqual(self.m.events, [("isolate", target),
+        self.assertEqual(self.m.events, [("disarm",), ("isolate", target),
                          ("stop", "user@1000.service", "user-runtime-dir@1000.service", "session-4.scope",
                           "systemd-journald.socket", *RFKILL_UNITS),
                          ("syncfs",), ("remount", "ro"), ("RESTART2", "bootloader")])
@@ -157,9 +169,9 @@ class NativeTests(unittest.TestCase):
         self.m.rfkill_active = RFKILL_UNITS
         with self.assertRaises(HandedToKernel):
             run(self.m, "request")
-        self.assertEqual(self.m.events[1][-2:], RFKILL_UNITS)
-        self.assertEqual(self.m.events[1][0], "stop")
-        self.assertEqual(self.m.events[2:], [("syncfs",), ("remount", "ro"), ("RESTART2", "bootloader")])
+        self.assertEqual(self.m.events[2][-2:], RFKILL_UNITS)
+        self.assertEqual(self.m.events[2][0], "stop")
+        self.assertEqual(self.m.events[3:], [("syncfs",), ("remount", "ro"), ("RESTART2", "bootloader")])
 
     def test_inhibition_is_armed_before_isolate_and_owned_until_resume(self):
         marker = self.state.parent / code["RFKILL_MARKER"]
@@ -233,6 +245,37 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(m.events, [])
                 self.assertFalse(self.state.exists())
 
+    def test_disarm_is_the_last_check_before_the_first_change(self):
+        for armed in (True, False):
+            with self.subTest(armed=armed):
+                m = Fixture()
+                m.armed = armed
+                order = []
+                for name in ("idle_modem", "watchdogs_ready", "quiet_jobs", "verify_rfkill_conditions"):
+                    method = getattr(m, name)
+                    setattr(m, name, lambda method=method, name=name: (order.append(name), method())[1])
+                with self.assertRaises(HandedToKernel):
+                    run(m, "request")
+                self.assertEqual(order[:4], ["idle_modem", "watchdogs_ready", "quiet_jobs", "verify_rfkill_conditions"])
+                self.assertEqual(m.events[:2], [("disarm",), ("isolate", target)])
+                self.assertEqual(m.events.count(("disarm",)), 1)
+                run(m, "resume")
+
+    def test_refused_disarm_changes_nothing_else(self):
+        self.m.fault = "disarm"
+        with self.assertRaisesRegex(Refused, "read back"):
+            run(self.m, "request")
+        self.assertEqual(self.m.events, [("disarm",)])
+        self.assertFalse(self.state.exists())
+        self.assertFalse((self.state.parent / code["RFKILL_MARKER"]).exists())
+
+    def test_prepare_neither_disarms_nor_requires_it(self):
+        run(self.m, "prepare")
+        self.assertNotIn(("disarm",), self.m.events)
+        self.m.watchdog = True
+        with self.assertRaises(Refused):
+            run(self.m, "prepare")
+
     def test_incomplete_isolation_and_unquiesced_userspace_do_not_reach_sync(self):
         for attr, value in (("fault", "isolate"), ("survivors", True), ("peer_active", True)):
             with self.subTest(attr=attr):
@@ -305,7 +348,7 @@ class NativeTests(unittest.TestCase):
                 with self.assertRaises(Refused) as error:
                     run(m, "request")
                 self.assertEqual(str(error.exception), f"{phase}: activation units still active (1): {RFKILL_UNITS[0]}")
-                self.assertEqual(m.events[1][-2:], RFKILL_UNITS)
+                self.assertEqual(m.events[2][-2:], RFKILL_UNITS)
                 self.assertEqual(m.mode, mode)
                 m.restart2.assert_not_called()
                 self.assertTrue(self.state.exists())
@@ -406,6 +449,116 @@ class NativeTests(unittest.TestCase):
         contents["/sys/module/watchdog/parameters/open_timeout"] = "5\n"
         with self.assertRaises(Refused):
             m.watchdogs_idle(root)
+
+
+    def watchdog_machine(self, runtime="t 30000000", states=("inactive", "active"), device='s "/dev/watchdog1"'):
+        root = self.state.parent / "watchdogs"
+        m = code["Machine"]()
+        props = {"WatchdogDevice": device, "RuntimeWatchdogUSec": runtime, "RebootWatchdogUSec": "t 120000000"}
+        writes = []
+        m.manager_property = props.__getitem__
+
+        def set_off():
+            writes.append("RuntimeWatchdogUSec=0")
+            props["RuntimeWatchdogUSec"] = m.readback
+            (root / "watchdog1/state").write_text(m.state_after + "\n")
+
+        m.readback, m.state_after = "t 0", "inactive"
+        m.set_runtime_watchdog_off = set_off
+        m.ctl = Mock(side_effect=lambda *a: "0" if props["RuntimeWatchdogUSec"] == "t 0" else "30s")
+        m.text = {"/proc/cmdline": "rdinit=/init", "/sys/module/watchdog/parameters/handle_boot_enabled": "Y\n",
+                  "/sys/module/watchdog/parameters/open_timeout": "0\n"}.__getitem__
+        for index, (address, state) in enumerate(zip(("200c4000", "200c5000"), states)):
+            dev = root / f"watchdog{index}"
+            node = self.state.parent / f"watchdog@{address}"
+            node.mkdir(exist_ok=True)
+            (dev / "device").mkdir(parents=True, exist_ok=True)
+            if not (dev / "device/of_node").is_symlink():
+                (dev / "device/of_node").symlink_to(node)
+            (dev / "state").write_text(state + "\n")
+        return m, root, props, writes
+
+    def test_ready_accepts_off_or_armed_30_s_only(self):
+        for runtime, states, armed in (("t 0", ("inactive", "inactive"), False),
+                                       ("t 30000000", ("inactive", "active"), True)):
+            m, root, _, writes = self.watchdog_machine(runtime, states)
+            self.assertIs(m.watchdogs_ready(root), armed)
+            self.assertEqual(writes, [])
+        for runtime, states, device in (("t 60000000", ("inactive", "active"), 's "/dev/watchdog1"'),
+                                        ("t 18446744073709551615", ("inactive", "active"), 's "/dev/watchdog1"'),
+                                        ("t 30000000", ("inactive", "inactive"), 's "/dev/watchdog1"'),
+                                        ("t 0", ("inactive", "active"), 's "/dev/watchdog1"'),
+                                        ("t 30000000", ("active", "active"), 's "/dev/watchdog1"'),
+                                        ("t 0", ("active", "inactive"), 's "/dev/watchdog1"'),
+                                        ("t 30000000", ("inactive", "active"), 's "/dev/watchdog0"'),
+                                        ("t 30000000", ("inactive", "active"), 's ""')):
+            with self.subTest(runtime=runtime, states=states, device=device):
+                m, root, _, writes = self.watchdog_machine(runtime, states, device)
+                with self.assertRaises(Refused):
+                    m.watchdogs_ready(root)
+
+    def test_ready_refuses_watchdog_boot_arguments_and_inventory(self):
+        m, root, _, _ = self.watchdog_machine()
+        m.text = {"/proc/cmdline": "rdinit=/init watchdog.handle_boot_enabled=0",
+                  "/sys/module/watchdog/parameters/handle_boot_enabled": "Y\n",
+                  "/sys/module/watchdog/parameters/open_timeout": "0\n"}.__getitem__
+        with self.assertRaises(Refused):
+            m.watchdogs_ready(root)
+        m, root, _, _ = self.watchdog_machine()
+        extra = root / "watchdog2"
+        (extra / "device").mkdir(parents=True)
+        (extra / "device/of_node").symlink_to(self.state.parent / "watchdog@200c4000")
+        (extra / "state").write_text("inactive\n")
+        with self.assertRaises(Refused):
+            m.watchdogs_ready(root)
+        m, root, _, _ = self.watchdog_machine()
+        for path in sorted((root / "watchdog1").rglob("*"), reverse=True):
+            path.unlink() if not path.is_dir() or path.is_symlink() else path.rmdir()
+        (root / "watchdog1").rmdir()
+        with self.assertRaises(Refused):
+            m.watchdogs_ready(root)
+
+    def test_disarm_writes_once_and_ends_in_the_idle_gate(self):
+        m, root, props, writes = self.watchdog_machine()
+        m.disarm_runtime_watchdog(root, tries=2)
+        self.assertEqual(writes, ["RuntimeWatchdogUSec=0"])
+        self.assertEqual(props["RuntimeWatchdogUSec"], "t 0")
+        self.assertEqual(props["RebootWatchdogUSec"], "t 120000000")
+        m.watchdogs_idle(root)
+        m, root, props, writes = self.watchdog_machine("t 0", ("inactive", "inactive"))
+        m.disarm_runtime_watchdog(root, tries=2)
+        self.assertEqual(writes, [])
+
+    def test_disarm_refuses_failed_write_readback_or_active_watchdog(self):
+        m, root, _, writes = self.watchdog_machine()
+        m.set_runtime_watchdog_off = Mock(side_effect=subprocess.CalledProcessError(1, "busctl"))
+        with self.assertRaises(subprocess.CalledProcessError):
+            m.disarm_runtime_watchdog(root, tries=2)
+        m, root, _, writes = self.watchdog_machine()
+        m.readback = "t 30000000"
+        with self.assertRaisesRegex(Refused, "read back"):
+            m.disarm_runtime_watchdog(root, tries=2)
+        m, root, _, writes = self.watchdog_machine()
+        m.state_after = "active"
+        with patch.object(code["time"], "sleep") as sleep, self.assertRaisesRegex(Refused, "userspace-active"):
+            m.disarm_runtime_watchdog(root, tries=3)
+        self.assertEqual(sleep.call_count, 2)
+        m, root, props, writes = self.watchdog_machine("t 60000000")
+        with self.assertRaises(Refused):
+            m.disarm_runtime_watchdog(root, tries=2)
+        self.assertEqual(writes, [])
+
+    def test_disarm_refuses_a_changed_reboot_watchdog(self):
+        m, root, props, writes = self.watchdog_machine()
+        set_off = m.set_runtime_watchdog_off
+
+        def also_reboot():
+            set_off()
+            props["RebootWatchdogUSec"] = "t 0"
+
+        m.set_runtime_watchdog_off = also_reboot
+        with self.assertRaisesRegex(Refused, "reboot watchdog"):
+            m.disarm_runtime_watchdog(root, tries=2)
 
 
 if __name__ == "__main__":

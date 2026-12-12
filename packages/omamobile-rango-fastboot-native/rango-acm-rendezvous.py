@@ -43,11 +43,11 @@ RESTORE = Path("/run/rango-fastboot-native/root.json")
 DROPIN = Path(f"/run/systemd/system/{UNIT}.d/86-return-prototype.conf")
 DROPIN_DATA = f"[Service]\nExecStart=\nExecStart=/usr/bin/python3 {SCRIPT} serve\nStandardError=null\n"
 NATIVE = Path("/usr/bin/rango-fastboot-native")
-# The native helper releases this tool drives: 0.1.1-11 and 0.1.1-12 (the
-# same helper with the combined kernel step's kernel paired as well).
+# The native helper releases this tool drives: 0.1.1-13 (the new pair only,
+# with the runtime watchdog taken off by the helper itself). Its hash
+# pins exactly that file.
 NATIVE_HASHES = (
-    "2a8241be5f87aea40b835ade7d828e0d064db47bc2d2b020ffdfaffa3a7421dc",
-    "0436f7dae74037ad22007bebf82f3ea050fc4554175574816683d3e96613f7bd",
+    "60d6010309d1c642bd807d46ec8c3ffdde3d4ebb676bc1601a0245e79b92bb9a",
 )
 PREFIX = b"RANGO-RETURN1 "
 MAX_LINE = 4096
@@ -109,7 +109,7 @@ def setup(operator_pub, enable_request):
     require(not Path(f"/run/systemd/system/{UNIT}.d/85-ssh-rendezvous.conf").exists(),
             "the existing ACM activation must be removed before using the prototype")
     machine.idle_modem()
-    machine.watchdogs_idle()
+    machine.watchdogs_ready()
     machine.quiet_jobs()
     require(not machine.active_units(UNIT), "maintenance console is already active")
     RUNTIME.mkdir(mode=0o700)
@@ -267,7 +267,7 @@ def arm(action):
     boot = machine.identity()
     if action == "request":
         machine.idle_modem()
-        machine.watchdogs_idle()
+        machine.watchdogs_ready()
         machine.quiet_jobs()
         machine.verify_rfkill_conditions()
         require(not os.path.lexists(RESTORE.parent / "rfkill-inhibit"), "prior rfkill inhibition marker exists")
@@ -712,7 +712,7 @@ def start_usb_proof(store, receipt):
     require(machine.identity() == receipt["boot"], "USB proof requires the RESUME boot")
     machine.console()
     machine.idle_modem()
-    machine.watchdogs_idle()
+    machine.watchdogs_ready()
     machine.quiet_jobs()
     root = machine.root()
     require(root.is_mode("rw") and root.identity == receipt["mount"] and root.flags == receipt["flags"],

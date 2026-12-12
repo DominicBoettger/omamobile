@@ -23,6 +23,9 @@ here = Path(__file__).resolve().parent
 code = runpy.run_path(str(here / "rango-boot-ready"))
 helper = runpy.run_path(str(here / "rango-fastboot-native"))
 boot = "bc5cda8f-1021-47d3-bcda-623718c4405f"
+# The d120 DSI kernel and its boot image, paired by 0.1.1-12 and refused now.
+DSI_NOTES = bytes.fromhex((here / "kernel.notes.hex").read_text())
+DSI_IMAGE = "1d3422413b6dc0ef81e20738ece936c917c861a263dff536f33d7a7af97bc90c"
 DEFINE = "-DOMAMOBILE_DEVINFO_EXTRA_MINOR=19"
 _build = tempfile.TemporaryDirectory()
 BOOTCTL = Path(_build.name) / "omamobile-bootctl"
@@ -191,16 +194,6 @@ class BootReadyTests(unittest.TestCase):
         self.assertTrue({signal.SIGTERM, signal.SIGINT, signal.SIGHUP} <= self.machine.held_during_write)
         self.assertNotIn(signal.SIGTERM, signal.pthread_sigmask(signal.SIG_BLOCK, []))
 
-    def test_the_combined_kernel_step_pair_marks_slot_b_too(self):
-        self.machine.values["/sys/kernel/notes"] = code["PAIRED_BUILDS"][1][0]
-        self.machine.boot_b = code["PAIRED_BUILDS"][1][1]
-        self.assertEqual(self.main(), 0)
-        self.assertFalse(self.pending.exists())
-        self.assertEqual(self.ready.read_text(), boot + "\n")
-        after = self.machine.devinfo.read_bytes()
-        self.assertEqual([i for i in range(len(after)) if after[i] != self.original[i]], [0x35])
-        self.assertEqual(after[0x35], 0x0e)
-
     def test_second_run_in_the_same_boot_writes_nothing(self):
         self.assertEqual(self.main(), 0)
         marked = self.machine.devinfo.read_bytes()
@@ -272,9 +265,10 @@ class BootReadyTests(unittest.TestCase):
         for name, change in {
             "notes": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][0][0][:-1] + b"\0"}),
             "boot_b": lambda m: setattr(m, "boot_b", "0" * 64),
-            # each kernel only with its own boot image
-            "old kernel, new image": lambda m: setattr(m, "boot_b", code["PAIRED_BUILDS"][1][1]),
-            "new kernel, old image": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}),
+            # the d120 DSI pair that 0.1.1-12 accepted as well, whole or mixed
+            "old pair": lambda m: (m.values.update({"/sys/kernel/notes": DSI_NOTES}), setattr(m, "boot_b", DSI_IMAGE)),
+            "old kernel, paired image": lambda m: m.values.update({"/sys/kernel/notes": DSI_NOTES}),
+            "paired kernel, old image": lambda m: setattr(m, "boot_b", DSI_IMAGE),
         }.items():
             with self.subTest(name):
                 self.ready.unlink(missing_ok=True)
@@ -349,11 +343,9 @@ class BootReadyTests(unittest.TestCase):
 
 class PinTests(unittest.TestCase):
     def test_pins_match_the_helper_and_the_kernel_record(self):
-        notes = bytes.fromhex((here / "kernel.notes.hex").read_text())
-        step_notes = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
+        notes = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
         self.assertEqual(code["PAIRED_BUILDS"], (
-            (notes, "1d3422413b6dc0ef81e20738ece936c917c861a263dff536f33d7a7af97bc90c"),
-            (step_notes, "4c490743241fd2a82c2a0f6bb769a50fe04808ffb1b8941971307401f9835016")))
+            (notes, "4c490743241fd2a82c2a0f6bb769a50fe04808ffb1b8941971307401f9835016"),))
         self.assertEqual(helper["PAIRED_NOTES"], tuple(paired for paired, _ in code["PAIRED_BUILDS"]))
         self.assertEqual(helper["BOOT_MARKERS"], (str(code["PENDING"]), str(code["READY"])))
 

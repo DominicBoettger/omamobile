@@ -17,12 +17,15 @@ boot = "bc5cda8f-1021-47d3-bcda-623718c4405f"
 
 class NotesPinTests(unittest.TestCase):
     def test_exact_d120_notes_preserve_guarded_slot_b_identity(self):
-        notes = bytes.fromhex((here / "kernel.notes.hex").read_text())
-        step_notes = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
+        # The paired kernel: d120 with the watchdog keepalive and the lga-aoc
+        # core API (boot.img 4c490743). The d120 DSI kernel (boot.img
+        # 1d342241) that 0.1.1-12 paired as well is refused now.
+        notes = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
+        dsi_notes = bytes.fromhex((here / "kernel.notes.hex").read_text())
         baseline_notes = bytes.fromhex((here / "kernel-99fab-test.notes.hex").read_text())
         old_d120_notes = bytes.fromhex((here / "kernel-d120-previous-test.notes.hex").read_text())
         neutral_notes = bytes.fromhex((here / "kernel-d120-neutral-test.notes.hex").read_text())
-        self.assertEqual(code["PAIRED_NOTES"], (notes, step_notes))
+        self.assertEqual(code["PAIRED_NOTES"], (notes,))
         machine = code["Machine"]()
         dt = "/sys/firmware/devicetree/base"
         scratch = f"{dt}/soc/spmi@53f1000/max77779sp@1"
@@ -49,12 +52,7 @@ class NotesPinTests(unittest.TestCase):
                 "/var/lib/omamobile/root-boot-ready": ready}
         with patch.dict(code["Machine"].identity.__globals__, os=os_fixture, Path=path.__getitem__):
             self.assertEqual(machine.identity(), boot)
-            # the combined kernel step's kernel is paired as well
-            values[note_path] = step_notes
-            self.assertEqual(machine.identity(), boot)
-            values[note_path] = notes
-            for other in (bytes.fromhex((here / "kernel-e28-test.notes.hex").read_text()), baseline_notes, old_d120_notes, neutral_notes, notes[:-1], notes + b"\0", notes[:-1] + bytes([notes[-1] ^ 1]),
-                          step_notes[:-1] + bytes([step_notes[-1] ^ 1])):
+            for other in (bytes.fromhex((here / "kernel-e28-test.notes.hex").read_text()), baseline_notes, old_d120_notes, neutral_notes, dsi_notes, notes[:-1], notes + b"\0", notes[:-1] + bytes([notes[-1] ^ 1])):
                 with self.subTest(notes=other.hex()):
                     values[note_path] = other
                     with self.assertRaisesRegex(Refused, "kernel is not the paired RSBM build"):

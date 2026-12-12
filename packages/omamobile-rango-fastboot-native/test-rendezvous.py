@@ -351,7 +351,7 @@ class Rendezvous(unittest.TestCase):
         self.store.offer(BOOT, NEXT, pid, 17)
         machine.identity = Mock(return_value=BOOT)
         machine.idle_modem = Mock()
-        machine.watchdogs_idle = Mock()
+        machine.watchdogs_ready = Mock()
         machine.quiet_jobs = Mock()
         machine.verify_rfkill_conditions = Mock()
         machine.ctl = Mock(return_value=f"MainPID={pid}\nInvocationID={NEXT}")
@@ -466,7 +466,8 @@ class Rendezvous(unittest.TestCase):
         self.assertEqual(fixture.mode, mode)
         fixture.restart2.assert_not_called()
         if rfkill:
-            self.assertEqual(fixture.events[1][-2:], fixture.rfkill_active)
+            self.assertEqual(fixture.events[:2], [("disarm",), ("isolate", "rango-fastboot-maintenance.target")])
+            self.assertEqual(fixture.events[2][-2:], fixture.rfkill_active)
         with self.session("c" * 32) as (channel, _):
             check = self.exchange(channel, "check")
         self.assertEqual(check["last_request"]["record"], result)

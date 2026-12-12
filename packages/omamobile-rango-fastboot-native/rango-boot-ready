@@ -41,17 +41,11 @@ READY = STATE / "root-boot-ready"
 BACKUPS = STATE / "devinfo-backups"
 BOOTCTL = "/usr/lib/omamobile/rango-fastboot-native/omamobile-bootctl"
 COMPATIBLE = b"google,lga-rango\0google,lga\0"
-# The pairs this package release belongs to, as in rango-fastboot-native:
-# each kernel's notes and the boot image that holds it. The d120 Rango kernel
-# with the DSI host reset (GNU build ID e2943859c55e158611722770ca2117f015a03807,
-# boot.img 1d342241) and the combined kernel step's kernel with the watchdog
-# keepalive and the lga-aoc core API (GNU build ID
+# The pair this package release belongs to, as in rango-fastboot-native: the
+# kernel's notes and the boot image that holds it. The d120 kernel with the
+# watchdog keepalive and the lga-aoc core API (GNU build ID
 # 533e20e392a22c3561eadde417c45dd597ae61d7, boot.img 4c490743).
 PAIRED_BUILDS = (
-    (bytes.fromhex(
-        "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-        "00040000001400000003000000474e5500e2943859c55e158611722770ca2117f015a03807"
-    ), "1d3422413b6dc0ef81e20738ece936c917c861a263dff536f33d7a7af97bc90c"),
     (bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
         "00040000001400000003000000474e5500533e20e392a22c3561eadde417c45dd597ae61d7"
