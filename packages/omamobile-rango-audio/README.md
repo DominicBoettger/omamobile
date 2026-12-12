@@ -14,7 +14,7 @@ and removes it before reporting AUDIO_BOOT=HELD. Any detected failure
 reports AUDIO_BOOT=STOP. A killed or missing service without a final
 verdict requires HOLD. There is no AoC start or continuation path.
 
-Codec 23f8f95e3 compares 20360 raw packed PM bytes per codec after
+Codec a3a7ef2f3 compares 20360 raw packed PM bytes per codec after
 MEM_RDY and before starting that core. It tests the CP4A cold register
 sequence and SPI speed change together. MPU remains masked. EINT1 bit
 31 alone is acknowledged. All three banks are masked again at hold.
