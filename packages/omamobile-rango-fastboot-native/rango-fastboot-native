@@ -24,20 +24,19 @@ TTY = "/dev/ttyGS0"
 CONSOLE_CGROUP = f"0::/system.slice/{CONSOLE}"
 RUN = Path("/run/rango-fastboot-native")
 STATE = RUN / "root.json"
-# The paired builds' kernel notes: the d120 kernel with the watchdog
-# keepalive and the lga-aoc core API (boot.img 4c490743), and K1, the same
-# kernel built in tree with the PowerVR driver (rango-tested/laguna-k1-1,
-# boot.img 12ffa285). Both, so that this release goes on under the running
-# kernel before the K1 step and keeps its way back open; a later release
-# keeps only K1's.
+# The paired builds' kernel notes: K1, the d120 kernel built in tree with
+# the PowerVR driver (rango-tested/laguna-k1-1, boot.img 12ffa285), and K2,
+# the same kernel with the cleaned GPU series (rango-tested/laguna-k2-1,
+# boot.img 9c552b01). Both, so that this release goes on under K1 before
+# the K2 step and keeps its way back open; a later release keeps only K2's.
 PAIRED_NOTES = (
     bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-        "00040000001400000003000000474e5500533e20e392a22c3561eadde417c45dd597ae61d7"
+        "00040000001400000003000000474e55002ff05e603751193a927857515194286c56dddac8"
     ),
     bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-        "00040000001400000003000000474e55002ff05e603751193a927857515194286c56dddac8"
+        "00040000001400000003000000474e5500d518db1fdcda35ed60dae24dc59dc127fdee7d10"
     ),
 )
 PSEUDO = frozenset({"binfmt_misc", "bpf", "cgroup2", "configfs", "debugfs", "devpts", "devtmpfs", "fusectl",

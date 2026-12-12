@@ -16,18 +16,19 @@ boot = "bc5cda8f-1021-47d3-bcda-623718c4405f"
 
 
 class NotesPinTests(unittest.TestCase):
-    def test_exact_d120_notes_preserve_guarded_slot_b_identity(self):
-        # The paired kernels: d120 with the watchdog keepalive and the lga-aoc
-        # core API (boot.img 4c490743), and K1 (rango-tested/laguna-k1-1,
-        # boot.img 12ffa285). The d120 DSI kernel (boot.img 1d342241) that
-        # 0.1.1-12 paired as well stays refused.
-        notes = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
-        k1_notes = bytes.fromhex((here / "kernel-laguna-k1-1.notes.hex").read_text())
+    def test_exact_paired_notes_preserve_guarded_slot_b_identity(self):
+        # The paired kernels: K1 (rango-tested/laguna-k1-1, boot.img 12ffa285)
+        # and K2 (rango-tested/laguna-k2-1, boot.img 9c552b01). The d120
+        # kernel (boot.img 4c490743) that 0.1.1-13 and -14 paired and the
+        # d120 DSI kernel (boot.img 1d342241) that 0.1.1-12 paired are refused.
+        notes = bytes.fromhex((here / "kernel-laguna-k1-1.notes.hex").read_text())
+        k2_notes = bytes.fromhex((here / "kernel-laguna-k2-1.notes.hex").read_text())
+        d120_notes = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
         dsi_notes = bytes.fromhex((here / "kernel.notes.hex").read_text())
         baseline_notes = bytes.fromhex((here / "kernel-99fab-test.notes.hex").read_text())
         old_d120_notes = bytes.fromhex((here / "kernel-d120-previous-test.notes.hex").read_text())
         neutral_notes = bytes.fromhex((here / "kernel-d120-neutral-test.notes.hex").read_text())
-        self.assertEqual(code["PAIRED_NOTES"], (notes, k1_notes))
+        self.assertEqual(code["PAIRED_NOTES"], (notes, k2_notes))
         machine = code["Machine"]()
         dt = "/sys/firmware/devicetree/base"
         scratch = f"{dt}/soc/spmi@53f1000/max77779sp@1"
@@ -54,12 +55,12 @@ class NotesPinTests(unittest.TestCase):
                 "/var/lib/omamobile/root-boot-ready": ready}
         with patch.dict(code["Machine"].identity.__globals__, os=os_fixture, Path=path.__getitem__):
             self.assertEqual(machine.identity(), boot)
-            # K1 is paired as well
-            values[note_path] = k1_notes
+            # K2 is paired as well
+            values[note_path] = k2_notes
             self.assertEqual(machine.identity(), boot)
             values[note_path] = notes
-            for other in (bytes.fromhex((here / "kernel-e28-test.notes.hex").read_text()), baseline_notes, old_d120_notes, neutral_notes, dsi_notes, notes[:-1], notes + b"\0", notes[:-1] + bytes([notes[-1] ^ 1]),
-                          k1_notes[:-1] + bytes([k1_notes[-1] ^ 1])):
+            for other in (bytes.fromhex((here / "kernel-e28-test.notes.hex").read_text()), baseline_notes, old_d120_notes, neutral_notes, dsi_notes, d120_notes, notes[:-1], notes + b"\0", notes[:-1] + bytes([notes[-1] ^ 1]),
+                          k2_notes[:-1] + bytes([k2_notes[-1] ^ 1])):
                 with self.subTest(notes=other.hex()):
                     values[note_path] = other
                     with self.assertRaisesRegex(Refused, "kernel is not the paired RSBM build"):
