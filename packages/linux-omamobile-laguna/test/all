@@ -34,10 +34,10 @@ export KERNEL_DIR=$t/src LINUX_LAGUNA_REMOTE=$t/fork.git
 
 # The build output
 o=$t/out
-mkdir -p "$o/include/config" "$o/arch/arm64/boot" "$t/tree/$REL/kernel/drivers/gpu/drm/imagination" \
+mkdir -p "$o" "$t/tree/$REL/kernel/drivers/gpu/drm/imagination" \
   "$t/tree/$REL/kernel/drivers/clk/google" "$t/tree/$REL/kernel/sound"
-printf '%s\n' "$REL" > "$o/include/config/kernel.release"
-python3 -c 'import sys; h = bytearray(64); h[0x38:0x3c] = b"ARM\x64"; sys.stdout.buffer.write(bytes(h))' > "$o/arch/arm64/boot/Image"
+printf '%s\n' "$REL" > "$o/kernel.release"
+python3 -c 'import sys; h = bytearray(64); h[0x38:0x3c] = b"ARM\x64"; sys.stdout.buffer.write(bytes(h))' > "$o/Image"
 python3 -c 'import struct, sys; sys.stdout.buffer.write(struct.pack("<III", 4, 4, 3) + b"GNU\0" + b"\x01\x02\x03\x04")' > "$t/notes.bin"
 printf '' | cc -x c -c -o "$t/empty.o" -
 llvm-objcopy --add-section .notes="$t/notes.bin" "$t/empty.o" "$o/vmlinux"
@@ -52,7 +52,7 @@ printf 'kernel/drivers/gpu/drm/imagination/powervr.ko\n' > "$t/tree/$REL/modules
 tar --zstd -cf "$o/modules-$REL.tar.zst" -C "$t/tree" "$REL"
 write_pair() { # [KEY=override] ...; KEY+=value appends one more line
   local release=$REL commit=$COMMIT tag=$TAG notes=$NOTES boot=$(printf '%064d' 1) kv extra=
-  local image=$(sha256sum < "$o/arch/arm64/boot/Image" | cut -d' ' -f1)
+  local image=$(sha256sum < "$o/Image" | cut -d' ' -f1)
   local modules=$(sha256sum < "$o/modules-$REL.tar.zst" | cut -d' ' -f1)
   for kv in "$@"; do case $kv in
     *+=*) extra+="${kv%%+=*}=${kv#*+=}"$'\n' ;;
@@ -97,10 +97,10 @@ tar --zstd -cf "$o/modules-$REL.tar.zst" -C "$t/tree" "$REL"
 refused "a modules archive of another build with the same release" "is not the build's modules"
 mv "$t/modules.keep" "$o/modules-$REL.tar.zst"
 echo gpu/drm/imagination/powervr > "$t/tree/$REL/kernel/drivers/gpu/drm/imagination/powervr.ko"
-cp "$o/arch/arm64/boot/Image" "$t/Image.keep"
-printf 'x' >> "$o/arch/arm64/boot/Image"
+cp "$o/Image" "$t/Image.keep"
+printf 'x' >> "$o/Image"
 refused "an Image of another build" "is not the build's Image"
-cp "$t/Image.keep" "$o/arch/arm64/boot/Image"
+cp "$t/Image.keep" "$o/Image"
 printf 'boot' > "$o/boot.img"
 refused "a boot.img that is not PAIR's" "is not PAIR's BOOT_IMG_SHA256"
 write_pair "BOOT_IMG_SHA256=$( { printf boot; head -c $((67108864 - 4)) /dev/zero; } | sha256sum | cut -d' ' -f1)"
@@ -134,7 +134,7 @@ s=$t/dest/usr/share/omamobile/linux-omamobile-laguna
   || fail "the GPU modules are in the module tree"
 [[ $(cat "$r/pkgbase") == linux-omamobile-laguna ]] || fail "pkgbase"
 [[ ! -e $r/modules.dep && ! -e $r/vmlinuz && ! -e $r/dtbs ]] || fail "no depmod files, vmlinuz or dtbs"
-cmp -s "$s/Image" "$o/arch/arm64/boot/Image" || fail "the Image is kept beside PAIR"
+cmp -s "$s/Image" "$o/Image" || fail "the Image is kept beside PAIR"
 grep -qx "NOTES_SHA256=$NOTES" "$s/PAIR" || fail "PAIR is installed"
 grep -qx "tag $TAG" "$s/SOURCE" || fail "SOURCE names the tag"
 [[ $(cat "$s/kernel.release") == "$REL" ]] || fail "kernel.release"

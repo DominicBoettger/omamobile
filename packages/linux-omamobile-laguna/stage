@@ -6,10 +6,10 @@
 #   KERNEL_DIR=<tag checkout> packages/linux-omamobile-laguna/stage KERNEL_OUT [PREBUILT]
 #   packages/linux-omamobile-laguna/stage --verify [PREBUILT]
 #
-# KERNEL_OUT is the build's output directory (make O=...), plus two files the
-# build step leaves there:
-#   include/config/kernel.release      the release
-#   arch/arm64/boot/Image              the uncompressed arm64 kernel
+# KERNEL_OUT is the release folder the kernel build step leaves (other files
+# in it are ignored):
+#   kernel.release                     the release
+#   Image                              the uncompressed arm64 kernel
 #   vmlinux                            for its .notes section (/sys/kernel/notes)
 #   modules-<release>.tar.zst          the modules as installed, <release>/... inside
 #   PAIR                               the build's record of itself (lib/pair)
@@ -54,8 +54,8 @@ fi
 
 out=${1:?usage: stage KERNEL_OUT [PREBUILT], or stage --verify [PREBUILT]}
 dest=${2:-$here/prebuilt}
-[[ -f $out/include/config/kernel.release ]] || die "no kernel build in $out (include/config/kernel.release)"
-rel=$(cat "$out/include/config/kernel.release")
+[[ -f $out/kernel.release ]] || die "no kernel build in $out (kernel.release)"
+rel=$(cat "$out/kernel.release")
 [[ $rel =~ ^[0-9]+\.[0-9]+[a-z0-9.+-]*$ && $rel != *-dirty ]] || die "release '$rel' is not a clean build's"
 [[ -n ${KERNEL_DIR:-} ]] || die "set KERNEL_DIR to the clean checkout of the tag the build came from"
 git -C "$KERNEL_DIR" rev-parse HEAD >/dev/null 2>&1 || die "KERNEL_DIR=$KERNEL_DIR is not a git checkout"
@@ -65,7 +65,7 @@ tag=$(git -C "$KERNEL_DIR" tag --points-at HEAD | grep -E "$TAG_RE" | LC_ALL=C s
 [[ -n $tag ]] || die "$KERNEL_DIR's HEAD (${commit:0:12}) carries no Rango tag (rango-tested/laguna-*)"
 on_fork "$tag" "$commit"
 
-image=$out/arch/arm64/boot/Image
+image=$out/Image
 modules=$out/modules-$rel.tar.zst
 pair=$out/PAIR
 [[ -s $image ]] || die "no $image"
