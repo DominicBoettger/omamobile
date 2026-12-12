@@ -79,7 +79,7 @@ fresh session. Explicit user choices and saved defaults can override them.
    firmware setup through the executor's approved rollback. Do not
    unload the running stack or restart AoC. Confirm the prior baseline.
 
-## Quiet rc3 playback timing
+## Daily playback timing
 
 We chose eight 480-frame playback periods and 960 frames of headroom
 for Rango. Capture keeps the reference geometry of four periods.
@@ -96,6 +96,11 @@ allowed rate to 48 kHz and run pw-metadata at daemon startup to set
 clock.force-rate on the settings object. This metadata is mutable.
 Check the active rate and quantum before accepting a test result.
 
-Use with d120 0.1.2 and its deferred EP1 writes. Keep the gain cap at
-1 and the digital PCM cap at 817. Verify startup, both amplifiers,
-mic loopback and restored volume on hardware before acceptance.
+Install 0.1.1-1 together with d120 0.1.3-2. The modules match the
+quiet 0.1.3-1 build that deferred EP1 writes and required whole
+playback periods. Reboot before using the new limits. The speaker
+route still selects gain 1 on both sides. Earpiece selects gain 6
+on the left only. Both use ASPRX1 bypass without DSP protection.
+The daily ceiling expresses device policy. It does not establish
+safe listening levels or thermal protection. Check idle first and
+require a separate decision before each attended listening step.

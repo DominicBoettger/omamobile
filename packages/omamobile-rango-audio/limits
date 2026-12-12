@@ -1,4 +1,4 @@
 # SPDX-License-Identifier: MIT
 # Bypass policy. Receiver uses the gain ceiling. Keep media at gain 1.
-max_gain=1
+max_gain=6
 max_pcm=817

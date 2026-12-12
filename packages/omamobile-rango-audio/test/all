@@ -36,7 +36,16 @@ echo 'ok - staged files and mixer policy'
 u=$root/usr/share/alsa/ucm2
 hifi=$u/Google/rango/HiFi.conf
 [[ $(grep -c "Digital PCM Volume' $max_pcm\"" "$hifi") == 3 ]]
-[[ $(grep -c "Amp Gain' $max_gain\"" "$hifi") -ge 1 ]]
+[[ $max_gain == 6 && $max_pcm == 817 ]]
+sed -n '/^SectionDevice\."Speaker"/,/^}/p' "$hifi" | grep "Amp Gain'" | sed 's/^[[:space:]]*//' | diff -u - <(cat <<'SPEAKER'
+cset "name='L Amp Gain' 1"
+cset "name='R Amp Gain' 1"
+SPEAKER
+)
+sed -n '/^SectionDevice\."Earpiece"/,/^}/p' "$hifi" | grep "Amp Gain'" | sed 's/^[[:space:]]*//' | diff -u - <(cat <<'EARPIECE'
+cset "name='L Amp Gain' 6"
+EARPIECE
+)
 [[ $(grep -c "R AMP Enable Switch' on" "$hifi") == 1 ]]
 if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   cp -r /usr/share/alsa/ucm2/{ucm.conf,lib} "$u"
