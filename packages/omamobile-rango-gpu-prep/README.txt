@@ -94,6 +94,12 @@ refused. Built twice with ops/kernel/build-powervr-ko.sh (hub) to the same
 file:
 - powervr.ko, sha256 9f404a4488c78bb6e72470f18a7de298e99b42d95b0f5c6d3bdb1235cda0013a;
   rango-gpu-prep pins it and its loaded build-id note (38f84b0a...).
+Building (0.1.0-8): 0.1.0-7 with the same modules, for the combined kernel
+step's kernel: the d120 DSI kernel plus the google_wdt keepalive flag and
+the lga-aoc core API (boot.img 4c490743, /sys/kernel/notes dbcef477...;
+release unchanged), and omamobile-rango-fastboot-native 0.1.1-12, which
+pairs that kernel (helper 0436f7da...). Only pkgrel, the kernel notes pin,
+the helper pin and its version differ from 0.1.0-7.
 
 Boot preparation (0.1.0-4)
 --------------------------
