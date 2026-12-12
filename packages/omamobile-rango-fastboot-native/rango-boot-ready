@@ -42,14 +42,19 @@ BACKUPS = STATE / "devinfo-backups"
 BOOTCTL = "/usr/lib/omamobile/rango-fastboot-native/omamobile-bootctl"
 COMPATIBLE = b"google,lga-rango\0google,lga\0"
 # The pair this package release belongs to, as in rango-fastboot-native: the
-# kernel's notes and the boot image that holds it. The d120 kernel with the
+# kernel's notes and the boot image that holds it: the d120 kernel with the
 # watchdog keepalive and the lga-aoc core API (GNU build ID
-# 533e20e392a22c3561eadde417c45dd597ae61d7, boot.img 4c490743).
+# 533e20e392a22c3561eadde417c45dd597ae61d7, boot.img 4c490743), and K1
+# (rango-tested/laguna-k1-1, GNU build ID 2ff05e603751193a927857515194286c56dddac8).
 PAIRED_BUILDS = (
     (bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
         "00040000001400000003000000474e5500533e20e392a22c3561eadde417c45dd597ae61d7"
     ), "4c490743241fd2a82c2a0f6bb769a50fe04808ffb1b8941971307401f9835016"),
+    (bytes.fromhex(
+        "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
+        "00040000001400000003000000474e55002ff05e603751193a927857515194286c56dddac8"
+    ), "12ffa285f9bcedf16362532837e103f7aa5deb45d2266ede62e62f6f5bf3fb3a"),
 )
 # omamobile-bootctl is built to accept this layout; the slot bytes follow
 # Google's boot-control HAL (see device/rango/FASTBOOT.md).
