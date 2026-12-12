@@ -1,0 +1,108 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Copy a finished Rango kernel build into this package's prebuilt/ directory,
+# on the build machine, so the PKGBUILD only packs files and never compiles.
+#
+#   KERNEL_DIR=<tag checkout> packages/linux-omamobile-laguna/stage KERNEL_OUT [PREBUILT]
+#   packages/linux-omamobile-laguna/stage --verify [PREBUILT]
+#
+# KERNEL_OUT is the build's output directory (make O=...), plus two files the
+# build step leaves there:
+#   include/config/kernel.release      the release
+#   arch/arm64/boot/Image              the uncompressed arm64 kernel
+#   vmlinux                            for its .notes section (/sys/kernel/notes)
+#   modules-<release>.tar.zst          the modules as installed, <release>/... inside
+#   PAIR                               KEY=value lines naming the build:
+#       RELEASE=<release>  COMMIT=<40 hex>  TAG=<tag>
+#       NOTES_SHA256=<sha256 of /sys/kernel/notes>  BOOT_IMG_SHA256=<sha256>
+#
+# The source is a clean checkout (KERNEL_DIR) of a Rango tag,
+# rango-tested/laguna-*, that the fork (LINUX_LAGUNA_REMOTE, default
+# DominicBoettger/linux-omamobile) has at the same commit. PAIR must agree
+# with the checkout, the release and vmlinux's notes, so the pair that
+# fastboot-native and the boot unit trust is checked here, not copied.
+# --verify re-checks a staged prebuilt/ (its checksums and the tag on the fork).
+set -euo pipefail
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+die() { printf 'stage: %s\n' "$*" >&2; exit 1; }
+REMOTE=${LINUX_LAGUNA_REMOTE:-https://github.com/DominicBoettger/linux-omamobile.git}
+TAG_RE='^rango-tested/laguna-[a-z0-9][a-z0-9.-]*$'
+
+# on_fork TAG COMMIT: the fork has TAG, pointing at COMMIT
+on_fork() {
+  local refs got
+  refs=$(git ls-remote "$REMOTE" "refs/tags/$1" "refs/tags/$1^{}" 2>/dev/null) \
+    || die "can't read the tags of $REMOTE (git ls-remote failed)"
+  got=$(awk -v t="refs/tags/$1^{}" '$2 == t {print $1}' <<<"$refs")
+  [[ -n $got ]] || got=$(awk -v t="refs/tags/$1" '$2 == t {print $1}' <<<"$refs")
+  [[ -n $got ]] || die "$1 is not a tag on $REMOTE"
+  [[ $got == "$2" ]] || die "$1 on $REMOTE is ${got:0:12}, not ${2:0:12}"
+}
+
+# pair_value FILE KEY
+pair_value() { sed -n "s/^$2=//p" "$1" | head -1; }
+
+if [[ ${1:-} == --verify ]]; then
+  pre=${2:-$here/prebuilt}
+  [[ -f $pre/kernel.release && -f $pre/SHA256SUMS ]] || die "no staged kernel in $pre"
+  (cd "$pre" && sha256sum --quiet --strict -c SHA256SUMS) || die "$pre fails its checksums"
+  tag=$(pair_value "$pre/PAIR" TAG) commit=$(pair_value "$pre/PAIR" COMMIT)
+  [[ $tag =~ $TAG_RE && $commit =~ ^[0-9a-f]{40}$ ]] || die "$pre/PAIR names no Rango tag and commit"
+  on_fork "$tag" "$commit"
+  echo "verified: $(cat "$pre/kernel.release") is $tag (${commit:0:12}) on $REMOTE"
+  exit 0
+fi
+
+out=${1:?usage: stage KERNEL_OUT [PREBUILT], or stage --verify [PREBUILT]}
+dest=${2:-$here/prebuilt}
+[[ -f $out/include/config/kernel.release ]] || die "no kernel build in $out (include/config/kernel.release)"
+rel=$(cat "$out/include/config/kernel.release")
+[[ $rel =~ ^[0-9]+\.[0-9]+[a-z0-9.+-]*$ && $rel != *-dirty ]] || die "release '$rel' is not a clean build's"
+[[ -n ${KERNEL_DIR:-} ]] || die "set KERNEL_DIR to the clean checkout of the tag the build came from"
+git -C "$KERNEL_DIR" rev-parse HEAD >/dev/null 2>&1 || die "KERNEL_DIR=$KERNEL_DIR is not a git checkout"
+commit=$(git -C "$KERNEL_DIR" rev-parse HEAD)
+[[ -z $(git -C "$KERNEL_DIR" status --porcelain --untracked-files=no) ]] || die "$KERNEL_DIR has uncommitted changes"
+tag=$(git -C "$KERNEL_DIR" tag --points-at HEAD | grep -E "$TAG_RE" | LC_ALL=C sort | head -1 || true)
+[[ -n $tag ]] || die "$KERNEL_DIR's HEAD (${commit:0:12}) carries no Rango tag (rango-tested/laguna-*)"
+on_fork "$tag" "$commit"
+
+image=$out/arch/arm64/boot/Image
+modules=$out/modules-$rel.tar.zst
+pair=$out/PAIR
+[[ -s $image ]] || die "no $image"
+# An arm64 Image carries "ARM\x64" at offset 0x38
+[[ $(od -An -tx1 -j56 -N4 "$image" | tr -d ' \n') == 41524d64 ]] || die "$image is not an arm64 Image"
+[[ -s $modules ]] || die "no $modules"
+top=$(tar --zstd -tf "$modules" | sed 's|^\./||; s|/.*||' | sort -u)
+[[ $top == "$rel" ]] || die "$modules holds '$top', not $rel only (a stale tarball?)"
+tar --zstd -tf "$modules" | grep -cE "^(\./)?$rel/modules\.order$" >/dev/null || die "$modules has no modules.order"
+for ko in kernel/drivers/gpu/drm/imagination/powervr.ko kernel/drivers/clk/google/clk-lga-gpu-pf-state.ko; do
+  tar --zstd -tf "$modules" | grep -cE "^(\./)?$rel/$ko(\.zst|\.xz)?$" >/dev/null || die "$modules has no $ko"
+done
+
+[[ -f $pair ]] || die "no $pair (the build step writes it)"
+[[ $(pair_value "$pair" RELEASE) == "$rel" ]] || die "PAIR names another release than $rel"
+[[ $(pair_value "$pair" COMMIT) == "$commit" ]] || die "PAIR names another commit than ${commit:0:12}"
+[[ $(pair_value "$pair" TAG) == "$tag" ]] || die "PAIR names another tag than $tag"
+[[ $(pair_value "$pair" BOOT_IMG_SHA256) =~ ^[0-9a-f]{64}$ ]] || die "PAIR has no BOOT_IMG_SHA256"
+command -v llvm-objcopy >/dev/null || die "needs llvm-objcopy (for vmlinux's .notes)"
+[[ -s $out/vmlinux ]] || die "no $out/vmlinux"
+notes_file=$(mktemp)
+trap 'rm -f "$notes_file"' EXIT
+llvm-objcopy --dump-section .notes="$notes_file" "$out/vmlinux" /dev/null || die "$out/vmlinux has no .notes section"
+notes=$(sha256sum < "$notes_file" | cut -d' ' -f1)
+[[ $(pair_value "$pair" NOTES_SHA256) == "$notes" ]] || die "PAIR's NOTES_SHA256 is not vmlinux's .notes ($notes)"
+
+rm -rf "$dest.new"
+mkdir -p "$dest.new"
+cp "$image" "$dest.new/Image"
+cp "$modules" "$dest.new/modules.tar.zst"
+cp "$pair" "$dest.new/PAIR"
+printf '%s\n' "$rel" > "$dest.new/kernel.release"
+{ echo "commit $commit"
+  echo "tag $tag"
+  echo "remote $REMOTE"; } > "$dest.new/SOURCE"
+(cd "$dest.new" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum) > "$dest.new/SHA256SUMS"
+rm -rf "$dest"
+mv "$dest.new" "$dest"
+echo "staged $rel, $tag: Image, $(tar --zstd -tf "$modules" | grep -c '\.ko') modules, notes ${notes:0:16} in $dest"

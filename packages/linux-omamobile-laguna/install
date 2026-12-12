@@ -1,0 +1,58 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage linux-omamobile-laguna into DESTDIR from a prebuilt/ directory that
+# ./stage filled:
+#
+#   /usr/lib/modules/<release>/kernel/...         the modules
+#   /usr/lib/modules/<release>/modules.order, modules.builtin*
+#   /usr/lib/modules/<release>/pkgbase            linux-omamobile-laguna
+#   /usr/share/omamobile/linux-omamobile-laguna/Image           the arm64 Image
+#   /usr/share/omamobile/linux-omamobile-laguna/PAIR            the build (./stage)
+#   /usr/share/omamobile/linux-omamobile-laguna/SOURCE          tag and commit
+#   /usr/share/omamobile/linux-omamobile-laguna/kernel.release
+#
+# depmod's files are left out, as Arch's kernels leave them out: kmod's
+# 60-depmod hook makes them on the phone. The Image is not installed as
+# usr/lib/modules/<release>/vmlinuz: hooks that build boot images or an
+# initramfs watch that path, and this package must not cause either.
+#
+#   ./install DESTDIR [PREBUILT]     (PREBUILT: default prebuilt/)
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+d=${1:?Usage: ./install DESTDIR [PREBUILT]}
+pre=${2:-prebuilt}
+die() { printf 'linux-omamobile-laguna install: %s\n' "$*" >&2; exit 1; }
+[[ $d == /* && $d != "/" ]] || die "use an absolute staging directory"
+[[ -f $pre/kernel.release && -f $pre/SHA256SUMS ]] \
+  || die "no staged kernel in $pre (run: packages/linux-omamobile-laguna/stage KERNEL_OUT)"
+(cd "$pre" && sha256sum --quiet --strict -c SHA256SUMS) || die "$pre fails its checksums"
+for f in Image modules.tar.zst kernel.release SOURCE PAIR; do
+  grep -cE "  $f$" "$pre/SHA256SUMS" >/dev/null || die "$pre/SHA256SUMS does not cover $f"
+done
+rel=$(cat "$pre/kernel.release")
+[[ $(sed -n 's/^RELEASE=//p' "$pre/PAIR") == "$rel" ]] || die "$pre/PAIR names another release than $rel"
+[[ $(od -An -tx1 -j56 -N4 "$pre/Image" | tr -d ' \n') == 41524d64 ]] || die "$pre/Image is not an arm64 Image"
+
+m=$d/usr/lib/modules
+mkdir -p "$m"
+top=$(tar --zstd -tf "$pre/modules.tar.zst" | sed 's|^\./||; s|/.*||' | sort -u)
+[[ $top == "$rel" ]] || die "modules.tar.zst holds '$top', not $rel"
+tar --zstd -xf "$pre/modules.tar.zst" -C "$m" --no-same-owner --no-same-permissions
+r=$m/$rel
+rm -f "$r/build" "$r/source" "$r/vmlinuz"
+for f in modules.alias modules.alias.bin modules.builtin.alias.bin modules.builtin.bin modules.dep modules.dep.bin \
+         modules.devname modules.softdep modules.symbols modules.symbols.bin modules.weakdep; do
+  rm -f "$r/$f"
+done
+[[ -f $r/modules.order ]] || die "the modules have no modules.order"
+find "$r" -name '*.ko*' -print -quit | grep -c . >/dev/null || die "the modules tarball has no modules"
+find "$r" -type l | grep -c . >/dev/null && die "the module tree holds symlinks"
+[[ ! -e $r/dtbs ]] || die "the module tree holds dtbs/: the device tree comes from vendor_kernel_boot"
+echo linux-omamobile-laguna > "$r/pkgbase"
+chmod -R u+rwX,go+rX,go-w "$r"
+s=$d/usr/share/omamobile/linux-omamobile-laguna
+install -Dm644 "$pre/Image" "$s/Image"
+install -Dm644 "$pre/PAIR" "$s/PAIR"
+install -Dm644 "$pre/SOURCE" "$s/SOURCE"
+printf '%s\n' "$rel" > "$s/kernel.release"
+chmod 644 "$s/kernel.release"
