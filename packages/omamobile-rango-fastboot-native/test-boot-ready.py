@@ -50,12 +50,12 @@ class Fixture:
             "/sys/firmware/devicetree/base/compatible": code["COMPATIBLE"],
             "/proc/bootconfig": b'androidboot.slot_suffix = "_b"\nandroidboot.hardware = rango\n',
             "/proc/sys/kernel/random/boot_id": (boot + "\n").encode(),
-            "/sys/kernel/notes": code["PAIRED_NOTES"],
+            "/sys/kernel/notes": code["PAIRED_BUILDS"][0][0],
         }
         self.parts = {"/sys/block/sda/sda21": "boot_b", "/sys/block/sda/sda35": "userdata",
                       "/sys/block/sdd/sdd1": "devinfo"}
         self.ro = {"sda": "0", "sda21": "0", "sda35": "0", "sdd": "1", "sdd1": "1"}
-        self.boot_b = code["PAIRED_BOOT_SHA256"]
+        self.boot_b = code["PAIRED_BUILDS"][0][1]
         self.uid = 0
         self.usb = "3: usb0    inet 172.16.42.1/24 brd 172.16.42.255 scope global usb0\n"
         self.sshd = 0
@@ -191,6 +191,16 @@ class BootReadyTests(unittest.TestCase):
         self.assertTrue({signal.SIGTERM, signal.SIGINT, signal.SIGHUP} <= self.machine.held_during_write)
         self.assertNotIn(signal.SIGTERM, signal.pthread_sigmask(signal.SIG_BLOCK, []))
 
+    def test_the_combined_kernel_step_pair_marks_slot_b_too(self):
+        self.machine.values["/sys/kernel/notes"] = code["PAIRED_BUILDS"][1][0]
+        self.machine.boot_b = code["PAIRED_BUILDS"][1][1]
+        self.assertEqual(self.main(), 0)
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.ready.read_text(), boot + "\n")
+        after = self.machine.devinfo.read_bytes()
+        self.assertEqual([i for i in range(len(after)) if after[i] != self.original[i]], [0x35])
+        self.assertEqual(after[0x35], 0x0e)
+
     def test_second_run_in_the_same_boot_writes_nothing(self):
         self.assertEqual(self.main(), 0)
         marked = self.machine.devinfo.read_bytes()
@@ -260,8 +270,11 @@ class BootReadyTests(unittest.TestCase):
 
     def test_unpaired_kernel_or_image_keeps_the_pending_marker_and_fails(self):
         for name, change in {
-            "notes": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_NOTES"][:-1] + b"\0"}),
+            "notes": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][0][0][:-1] + b"\0"}),
             "boot_b": lambda m: setattr(m, "boot_b", "0" * 64),
+            # each kernel only with its own boot image
+            "old kernel, new image": lambda m: setattr(m, "boot_b", code["PAIRED_BUILDS"][1][1]),
+            "new kernel, old image": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}),
         }.items():
             with self.subTest(name):
                 self.ready.unlink(missing_ok=True)
@@ -337,8 +350,11 @@ class BootReadyTests(unittest.TestCase):
 class PinTests(unittest.TestCase):
     def test_pins_match_the_helper_and_the_kernel_record(self):
         notes = bytes.fromhex((here / "kernel.notes.hex").read_text())
-        self.assertEqual(code["PAIRED_NOTES"], notes)
-        self.assertEqual(helper["PAIRED_NOTES"], notes)
+        step_notes = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
+        self.assertEqual(code["PAIRED_BUILDS"], (
+            (notes, "1d3422413b6dc0ef81e20738ece936c917c861a263dff536f33d7a7af97bc90c"),
+            (step_notes, "4c490743241fd2a82c2a0f6bb769a50fe04808ffb1b8941971307401f9835016")))
+        self.assertEqual(helper["PAIRED_NOTES"], tuple(paired for paired, _ in code["PAIRED_BUILDS"]))
         self.assertEqual(helper["BOOT_MARKERS"], (str(code["PENDING"]), str(code["READY"])))
 
     def test_bootctl_is_the_reviewed_copy(self):

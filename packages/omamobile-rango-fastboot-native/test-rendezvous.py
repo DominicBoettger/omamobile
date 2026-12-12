@@ -393,7 +393,7 @@ class Rendezvous(unittest.TestCase):
 
     def test_exact_native_root_preflight_blocks_swap_and_accepts_header_only(self):
         helper = NATIVE_FIXTURE
-        self.assertEqual(hashlib.sha256(helper.read_bytes()).hexdigest(), v2.NATIVE_HASH)
+        self.assertEqual(hashlib.sha256(helper.read_bytes()).hexdigest(), v2.NATIVE_HASHES[-1])
         native = runpy.run_path(str(helper))
         machine = native["Machine"]()
         root_dev = os.stat("/").st_dev

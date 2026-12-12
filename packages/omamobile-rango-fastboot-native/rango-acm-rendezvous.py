@@ -43,7 +43,12 @@ RESTORE = Path("/run/rango-fastboot-native/root.json")
 DROPIN = Path(f"/run/systemd/system/{UNIT}.d/86-return-prototype.conf")
 DROPIN_DATA = f"[Service]\nExecStart=\nExecStart=/usr/bin/python3 {SCRIPT} serve\nStandardError=null\n"
 NATIVE = Path("/usr/bin/rango-fastboot-native")
-NATIVE_HASH = "2a8241be5f87aea40b835ade7d828e0d064db47bc2d2b020ffdfaffa3a7421dc"
+# The native helper releases this tool drives: 0.1.1-11 and 0.1.1-12 (the
+# same helper with the combined kernel step's kernel paired as well).
+NATIVE_HASHES = (
+    "2a8241be5f87aea40b835ade7d828e0d064db47bc2d2b020ffdfaffa3a7421dc",
+    "0436f7dae74037ad22007bebf82f3ea050fc4554175574816683d3e96613f7bd",
+)
 PREFIX = b"RANGO-RETURN1 "
 MAX_LINE = 4096
 NOISE_BYTES = 1024
@@ -85,7 +90,7 @@ def key_line(text):
 
 
 def managed():
-    require(hashlib.sha256(NATIVE.read_bytes()).hexdigest() == NATIVE_HASH,
+    require(hashlib.sha256(NATIVE.read_bytes()).hexdigest() in NATIVE_HASHES,
             "installed native helper differs from the paired rfkill inhibition prototype")
     return runpy.run_path(str(NATIVE))
 

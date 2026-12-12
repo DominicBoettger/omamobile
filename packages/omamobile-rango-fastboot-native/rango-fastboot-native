@@ -24,9 +24,20 @@ TTY = "/dev/ttyGS0"
 CONSOLE_CGROUP = f"0::/system.slice/{CONSOLE}"
 RUN = Path("/run/rango-fastboot-native")
 STATE = RUN / "root.json"
-PAIRED_NOTES = bytes.fromhex(
-    "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-    "00040000001400000003000000474e5500e2943859c55e158611722770ca2117f015a03807"
+# The paired builds' kernel notes: the running d120 DSI kernel (boot.img
+# 1d342241) and the combined kernel step's d120 kernel with the watchdog
+# keepalive and the lga-aoc core API (boot.img 4c490743). Both, so that this
+# release works under the old kernel before the flash and under the new one
+# after it, and the way back stays open; the next release keeps only the new.
+PAIRED_NOTES = (
+    bytes.fromhex(
+        "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
+        "00040000001400000003000000474e5500e2943859c55e158611722770ca2117f015a03807"
+    ),
+    bytes.fromhex(
+        "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
+        "00040000001400000003000000474e5500533e20e392a22c3561eadde417c45dd597ae61d7"
+    ),
 )
 PSEUDO = frozenset({"binfmt_misc", "bpf", "cgroup2", "configfs", "debugfs", "devpts", "devtmpfs", "fusectl",
                     "hugetlbfs", "mqueue", "proc", "pstore", "ramfs", "securityfs",
@@ -181,7 +192,7 @@ class Machine:
         for own, init in (("/proc/self/ns/pid", "/proc/1/ns/pid"),
                           ("/proc/self/ns/mnt", "/proc/1/ns/mnt"), ("/", "/proc/1/root")):
             require(os.path.samefile(own, init), "requires PID 1's namespaces and root")
-        require(self.bytes("/sys/kernel/notes") == PAIRED_NOTES, "kernel is not the paired RSBM build")
+        require(self.bytes("/sys/kernel/notes") in PAIRED_NOTES, "kernel is not the paired RSBM build")
         dt = "/sys/firmware/devicetree/base"
         require(self.bytes(f"{dt}/compatible") == b"google,lga-rango\0google,lga\0", "wrong board")
         scratch = f"{dt}/soc/spmi@53f1000/max77779sp@1"
