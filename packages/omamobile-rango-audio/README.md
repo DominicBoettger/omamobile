@@ -1,6 +1,6 @@
 # Rango silent MPU diagnostic
 
-Pair 0.1.2-9 with d120 0.1.4-9. Install both together and reboot.
+Pair 0.1.2-10 with d120 0.1.4-10. Install both together and reboot.
 On the host, extract the six speaker files from the stock CP4A vendor image with
 `tools/extract-vendor-firmware -d rango -p -o NEW_STAGE vendor.img`. From
 `NEW_STAGE/usr/lib/firmware/updates/cirrus/rango` verify the files against
@@ -12,9 +12,9 @@ On each boot the service mounts persist read-only with norecovery in a private
 mount namespace. It transfers the local calibration to noswap tmpfs for probe
 and removes it before reporting AUDIO_BOOT=HELD. Any detected failure
 reports AUDIO_BOOT=STOP. A killed or missing service without a final
-verdict requires HOLD. There is no AoC start or continuation path.
+verdict requires HOLD. There is no continuation path.
 
-Codec 5a921734b leaves interrupts masked and registers no audio
+Codec 9cd315bf8 leaves interrupts masked and registers no audio
 component. Observe both sides at rom, tuned, locked, started, cal and
 ref. The interval from started to cal also includes prevention of
 hibernation and a 100 ms delay. Never use these packages for playback.
@@ -41,11 +41,20 @@ reads is recorded without following a pointer or acknowledging a fault.
 These sequential samples affect timing. No BOOT_PC control is known.
 Keep the device held regardless of the values.
 
-Release 9 adds a halo-clock record immediately after the locked and
-started VIO pairs, before the started EVLOG poll. Seven sequential
-uncached reads report REFCLK_INPUT, IRQ1_STS_2, DSP1_CLOCK_FREQ,
-PWRMGT_CTL (MEM_RDY bit 1), GLOBAL_SAMPLE_RATE, CCM_CORE_CONTROL and
-HALO_STATE. Compare the raw values on each side. The FORCE request
-(bit 16 of REFCLK_INPUT) alone cannot establish clock lock. The added
-reads take time. A read failure stops the diagnostic. No values enable
-audio or cause a clock change.
+Release 10 configures a 6.144 MHz BCLK reference and records STS2 once
+per codec before AoC starts. The diagnostic card exposes only privileged
+playback through a dummy link. One eight-second EP1 stream uses 48 kHz,
+16-bit stereo, 480/3840 frames and an immutable zero buffer. The card
+has no mixer controls or capture PCM. Both codecs remain outside ASoC.
+
+After FORCE, require REF 0x10510, STS2 & 0x107 == 7, GLOBAL 0 and BLOCK
+0x20 on both sides. A missing initial lock gives RANGO_PRELOAD=NO_START
+only with both no_start records and a clean stream exit. No firmware
+starts in that case. The driver checks again during loading, at MPU lock,
+at each CORE enable write and after start. Later failures give STOP.
+RANGO_PRELOAD=OBSERVED only means the measurement completed. Review
+both VIO histories and clock samples separately. Sequential reads cannot
+establish continuous lock. AoC, the reference and timing change together.
+
+After a completed trial the AoC stays online, the PCM is closed, and
+attempted and held markers remain. Never continue or unload live.

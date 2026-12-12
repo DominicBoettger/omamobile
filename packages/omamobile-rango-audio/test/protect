@@ -1,9 +1,10 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: MIT
+import errno
 import runpy
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 mod = runpy.run_path('protect')
 assert mod["FW"] == Path("/usr/lib/firmware/updates/cirrus/rango")
@@ -52,8 +53,28 @@ with tempfile.TemporaryDirectory() as root:
             status.unlink()
             assert not mod['ready']()
             status.write_text(line)
+    for error, state in ((None, 'loaded'), (errno.ENOLINK, 'unlocked'),
+                         (errno.EIO, None), (errno.EPIPE, None)):
+        for mismatch in (False, True):
+            player, probe = MagicMock(), MagicMock()
+            player.poll.return_value = None
+            player.wait.return_value = 0
+            send = probe.open.return_value.__enter__.return_value.write
+            if error:
+                send.side_effect = OSError(error, "fixture")
+            send.return_value = 7
+            def ready(phase):
+                return phase == 'armed' or (not mismatch and state == phase)
+            with patch.dict(g, PROBE=probe, ready=ready), patch('time.sleep'), patch(
+                    'subprocess.Popen', return_value=player) as popen:
+                if mismatch or not state:
+                    reject(mod['measure'])
+                else:
+                    assert mod['measure']() == state
+                assert popen.call_args.args[0][-1] == '/dev/zero'
+                send.assert_called_once_with(b'measure')
     tmp = root/'input'
-    for failure in ('mount', 'unshare', 'modprobe', 'ready', None):
+    for failure in ('mount', 'unshare', 'measure', None):
         calls = []
 
         def run(*args):
@@ -65,9 +86,9 @@ with tempfile.TemporaryDirectory() as root:
             if args[0] == 'umount':
                 assert not list(tmp.iterdir())
 
-        with patch.dict(g, INPUT=tmp, inputs=lambda: None, staging=lambda: None,
+        with patch.dict(g, INPUT=tmp, inputs=lambda **kw: None, staging=lambda: None,
                         run=run, private=lambda *args: None,
-                        ready=lambda: failure != 'ready'), patch('time.sleep'):
+                        measure=lambda: run('measure')), patch('time.sleep'):
             if failure:
                 reject(mod['start'])
             else:

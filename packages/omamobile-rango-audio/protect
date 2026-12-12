@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: MIT
-"""Prepare the local calibration only during SPI enumeration."""
+"""Measure the clock under one bounded EP1 stream, then hold."""
+import errno
 import hashlib
 import os
 from pathlib import Path
@@ -17,7 +18,9 @@ MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')
 DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
-PIN = 'feaed2643501d093def191f4f91f79f543ac46b92fd69dd5667015a99efe34ab'
+PIN = 'bfd947c6cd5e2a84b38c3324cfb44418175aa14068ec93f1bd359e909906c62d'
+CARD_PIN = '42835e975d281bde6358bf62c2194ef64be396728325c424cb092d77a8a6d186'
+PROBE = Path('/sys/bus/platform/devices/lga-aoc-audio/zero_probe')
 ASSETS = {
     'cs35l43-dsp1-spk-prot.wmfw':
         '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
@@ -62,7 +65,7 @@ def staging():
     require(fs == 'tmpfs' and {'noswap', 'nodev', 'nosuid', 'noexec'} <= set(opts.split(',')))
 
 
-def inputs():
+def inputs(armed=False):
     require(FW.resolve(strict=True) == FW)
     require({p.name for p in FW.iterdir()} == set(ASSETS))
     for name, sha in ASSETS.items():
@@ -71,8 +74,10 @@ def inputs():
     codec = MODULE / 'snd_soc_cs35l43'
     require(digest(codec / 'notes/.note.gnu.build-id') == PIN)
     require(not (codec / 'parameters/standby_test').exists())
-    require(not (MODULE / "spi18_enable").exists())
-    require((DT / 'status').read_bytes() == b'disabled\0')
+    require(digest(MODULE / 'snd_soc_lga_aoc/notes/.note.gnu.build-id') == CARD_PIN)
+    require((MODULE / 'spi18_enable').exists() == armed)
+    if not armed:
+        require((DT / 'status').read_bytes() == b'disabled\0')
 
 
 def unmounted(dev):
@@ -129,7 +134,7 @@ def calibration():
 
 
 
-def ready():
+def ready(state="loaded"):
     for side in (0, 1):
         node = DT / f'cs35l43@{side}'
         matches = [d for d in (SPI / 'devices').glob('spi*')
@@ -138,10 +143,54 @@ def ready():
         if not matches or not (matches[0] / 'protection').exists():
             return False
         dev, = matches
-        require((dev / 'protection').read_text() ==
-                f'fw=1820d6 version=071d01 model=323 cal=written delta={side + 3} '
-                'media=validated booted=1 running=1 playing=0\n')
+        expected = {
+            'armed': 'armed=1 playing=0',
+            'unlocked': 'no_start=1 playing=0',
+            'loaded': (f'fw=1820d6 version=071d01 model=323 cal=written delta={side + 3} '
+                       'media=validated booted=1 running=1 playing=0'),
+        }
+        require((dev / 'protection').read_text() == expected[state] + '\n')
     return True
+
+
+def arm():
+    inputs()
+    run('modprobe', 'spi18-enable')
+    for _ in range(150):
+        if ready('armed'):
+            return
+        time.sleep(0.1)
+    raise TimeoutError
+
+
+PLAYER = ['aplay', '-q', '--fatal-errors', '-D', 'hw:lgaaocaudio,0', '-t', 'raw',
+          '-f', 'S16_LE', '-c', '2', '-r', '48000', '--period-size=480',
+          '--buffer-size=3840', '-R', '10000', '-T', '10000000', '-d', '8', '/dev/zero']
+
+
+def measure():
+    require(ready('armed'))
+    player = subprocess.Popen(PLAYER, stdin=subprocess.DEVNULL)
+    try:
+        # The driver independently requires a live EP1 stream through both starts.
+        time.sleep(0.5)
+        require(player.poll() is None)
+        state = 'loaded'
+        with PROBE.open('wb', buffering=0) as trigger:
+            try:
+                require(trigger.write(b'measure') == 7)
+            except OSError as e:
+                if e.errno != errno.ENOLINK:
+                    raise
+                state = 'unlocked'
+        require(player.poll() is None and ready(state))
+        require(player.wait(timeout=12) == 0)
+        require(ready(state))
+        return state
+    finally:
+        if player.poll() is None:
+            player.kill()
+            player.wait(timeout=3)
 
 
 def interrupted(*args):
@@ -149,7 +198,7 @@ def interrupted(*args):
 
 
 def start():
-    inputs()
+    inputs(armed=True)
     INPUT.mkdir(mode=0o700)
     try:
         run('mount', '-t', 'tmpfs', '-o', 'size=1m,mode=0700,noswap,nodev,nosuid,noexec',
@@ -160,12 +209,7 @@ def start():
             # The persist mount is private. Kernel file reads use the initial namespace.
             run('unshare', '--mount', '--propagation', 'private', '--', __file__, 'copy')
             private(INPUT / 'speaker.cal', stat.S_IFREG | 0o400)
-            run('modprobe', 'spi18-enable')
-            for _ in range(150):
-                if ready():
-                    return
-                time.sleep(0.1)
-            raise TimeoutError
+            return measure()
         finally:
             signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGINT, signal.SIGTERM})
             try:
@@ -185,9 +229,12 @@ if __name__ == '__main__':
         if sys.argv[1:] == ['copy']:
             staging()
             calibration()
+        elif sys.argv[1:] == ['arm']:
+            arm()
+            print('RANGO_CLOCK=ARMED')
         else:
             require(len(sys.argv) == 1)
-            start()
-            print('RANGO_PRELOAD=PASS')
+            state = start()
+            print('RANGO_PRELOAD=' + {'loaded': 'OBSERVED', 'unlocked': 'NO_START'}[state])
     except Exception:
         sys.exit('RANGO_PRELOAD=STOP')

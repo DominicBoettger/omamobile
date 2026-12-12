@@ -31,14 +31,14 @@ for i in 0 1; do
 done
 echo offline > "$dbg/services"
 echo 'gsa_aoc_state: 0 (inactive)' > "$dbg/info"
-echo Y > "$card/tdm0_amps"
+echo N > "$card/tdm0_amps"
 echo audio_playback1 > "$card/playback_service"
 echo audio_capture0 > "$card/capture_service"
 echo "$max_gain" > "$codec/max_gain"
 echo "$max_pcm" > "$codec/max_pcm"
 echo fixture > "$root/lib/firmware/google/aoc-rango.bin"
 digest=$(sha256sum "$root/lib/firmware/google/aoc-rango.bin" | cut -d' ' -f1)
-printf '#!/bin/bash\n[[ $# == 0 ]] || exit 0\necho spi18-enable >> "%s/modules"\n' "$root" > "$root/usr/lib/omamobile/rango-protect"
+printf '#!/bin/bash\n[[ $1 == arm ]] || exit 0\necho spi18-enable >> "%s/modules"\n' "$root" > "$root/usr/lib/omamobile/rango-protect"
 modprobe() { echo "$1" >> "$root/modules"; }
 sleep() { :; }
 timeout() {
@@ -47,7 +47,8 @@ timeout() {
   "$@"
   if [[ ${!#} == "$dbg/start" ]]; then
     printf 'services: 4\n  0 audio_output_control\n  1 audio_input_control\n  2 audio_playback1\n  3 audio_capture0\n' > "$dbg/services"
-    mkdir -p "$root/proc/asound/lgaaocaudio"/pcm0{p,c}
+    mkdir -p "$root/proc/asound/lgaaocaudio/pcm0p" "$root/sys/bus/platform/devices/lga-aoc-audio"
+    touch "$root/sys/bus/platform/devices/lga-aoc-audio/zero_probe"
   fi
 }
 reject() {
@@ -93,12 +94,17 @@ echo review_hold=0 >> "$root/usr/lib/omamobile/rango-audio.limits"
 stop_test policy
 echo review_hold=1 >> "$root/usr/lib/omamobile/rango-audio.limits"
 mv "$d/driver" "$d/unbound"
-stop_test preload
+stop_test arm
 mv "$d/unbound" "$d/driver"
+: > "$root/modules"
+echo Y > "$card/tdm0_amps"
+stop_test modules
+echo N > "$card/tdm0_amps"
 : > "$root/modules"
 (run_boot) > "$root/held.log" 2>&1
 cmp "$root/held.log" <(printf '%s\n' AUDIO_HELD=1 AUDIO_BOOT=HELD)
-stop_test policy
-stop_test arguments --continue current
+[[ -f $root/run/omamobile-rango-audio.attempted && $(cat "$dbg/start") == 1 ]]
+if (run_boot) 2>/dev/null; then exit 1; fi
+if (run_boot --continue current) 2>/dev/null; then exit 1; fi
 [[ $(cat "$root/modules") == $'snd-soc-lga-aoc\nsnd-soc-wm-adsp\nsnd-soc-cs35l43\nspi18-enable' ]]
 echo 'ok - silent MPU diagnostic, no continuation, boot verdicts'
