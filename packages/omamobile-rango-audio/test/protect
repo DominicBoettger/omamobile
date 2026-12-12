@@ -34,9 +34,15 @@ with tempfile.TemporaryDirectory() as root:
         (dev/'driver').symlink_to(driver)
         status = dev/'protection'
         line = (f'fw=1820d6 version=071d01 model=323 cal=ok delta={side + 3} '
-                'halo=2 heartbeat=ok error=0 scratch=0 audio=0 global=0\n')
+                'media=validated halo=2 error=0 scratch=0 audio=0 global=0\n')
         status.write_text(line)
         records.append((status, line))
+    with patch.dict(g, SPI=spi, DT=dt):
+        for status, line in records:
+            for stale in ("media=applied halo=2", "halo=2 heartbeat=ok"):
+                status.write_text(line.replace("media=validated halo=2", stale))
+                reject(mod["ready"])
+            status.write_text(line)
     with patch.dict(g, SPI=spi, DT=dt):
         assert mod['ready']()
         for status, line in records:
