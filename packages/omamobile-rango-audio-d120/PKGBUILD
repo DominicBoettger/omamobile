@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: MIT
-# Local B3 build inputs from stage-d120 at Linux 57710f590 plus the
-# matching late-enable helper. Supply all three .ko files via SRCDEST.
+# Card from Linux 6e286233e requires the built-in AoC exports from
+# a263d3044 even though the kernel release is unchanged. Install only
+# with that core. Codec and SPI helper remain byte-identical to 0.1.0.
 pkgname=omamobile-rango-audio-d120
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Pixel 10 Pro Fold audio modules for the d120 kernel"
 arch=(aarch64)
@@ -15,7 +16,7 @@ source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
   1ed97d644d79e064c3981743689eb847bf7eec1d59160be3a51b9576f61485bc
-  53e83cd3c0ed1dca4d8192ebb0f18327d17695c9f55c9968a626376b3ee55e9e
+  35b00ab7336f1dd4c03eb6723af56e266bab58151e8f3d4baa4e188e23637ede
   8ade197e448ba5089047406b335fea88116cd919d808bffb7f27813ffa520a90
 )
 
