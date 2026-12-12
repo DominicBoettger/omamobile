@@ -1,6 +1,6 @@
 # Rango silent MPU diagnostic
 
-Pair 0.1.2-7 with d120 0.1.4-7. Install both together and reboot.
+Pair 0.1.2-8 with d120 0.1.4-8. Install both together and reboot.
 On the host, extract the six speaker files from the stock CP4A vendor image with
 `tools/extract-vendor-firmware -d rango -p -o NEW_STAGE vendor.img`. From
 `NEW_STAGE/usr/lib/firmware/updates/cirrus/rango` verify the files against
@@ -14,7 +14,7 @@ and removes it before reporting AUDIO_BOOT=HELD. Any detected failure
 reports AUDIO_BOOT=STOP. A killed or missing service without a final
 verdict requires HOLD. There is no AoC start or continuation path.
 
-Codec 496f24e66 leaves interrupts masked and registers no audio
+Codec a991df1a9 leaves interrupts masked and registers no audio
 component. Observe both sides at rom, tuned, locked, started, cal and
 ref. The interval from started to cal also includes prevention of
 hibernation and a 100 ms delay. Never use these packages for playback.
@@ -31,3 +31,12 @@ The BIN loads after algorithm discovery and before control cache
 initialization. The codec checks all 323 writes against the pinned
 model in order and verifies their contents before starting the core.
 The three additional reads also change timing relative to release 6.
+
+Release 8 observes two unnamed XM words at tuned, started and ref.
+After the started and ref VIO pairs, the codec polls the 24-byte
+EVLOG_HEADER up to five times, sleeping 1–2 ms after each zero first
+word. It records that word per attempt, the boot context, four counters,
+core control, HALO state, ERROR and scratch. A zero header after five
+reads is recorded without following a pointer or acknowledging a fault.
+These sequential samples affect timing. No BOOT_PC control is known.
+Keep the device held regardless of the values.
