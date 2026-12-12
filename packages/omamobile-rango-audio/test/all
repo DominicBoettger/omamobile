@@ -13,6 +13,7 @@ usr/lib/omamobile/rango-audio
 usr/lib/omamobile/rango-audio.limits
 usr/lib/systemd/system/omamobile-rango-audio.service
 usr/share/alsa/ucm2/Google/rango/HiFi.conf
+usr/share/alsa/ucm2/Google/rango/VoiceCall.conf
 usr/share/alsa/ucm2/conf.d/lga-aoc-audio/lga-aoc-audio.conf
 usr/share/pipewire/pipewire.conf.d/52-omamobile-rango.conf
 usr/share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf
@@ -47,12 +48,23 @@ cset "name='L Amp Gain' 6"
 EARPIECE
 )
 [[ $(grep -c "R AMP Enable Switch' on" "$hifi") == 1 ]]
+voice=$u/Google/rango/VoiceCall.conf
+! grep -q '@[A-Z]*@' "$hifi" "$voice"
+[[ $(grep -c "Digital PCM Volume' $max_pcm\"" "$voice") == 1 ]]
+grep "Amp Gain'" "$voice" | sed 's/^[[:space:]]*//' | diff -u - <(cat <<'VOICE'
+cset "name='L Amp Gain' 6"
+VOICE
+)
+# The call verb never enables the right amplifier or the DSP.
+! grep -q "R AMP Enable Switch' on" "$voice"
+! grep -q "Preload Switch' on" "$voice"
+[[ $(grep -c "AMP Enable Switch' on" "$voice") == 1 ]]
 if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   cp -r /usr/share/alsa/ucm2/{ucm.conf,lib} "$u"
   mkdir "$u/conf.virt.d"
   master=$u/conf.d/lga-aoc-audio/lga-aoc-audio.conf
   virtual=$u/conf.virt.d/rangotest.conf
-  sed -i 's/${CardId}/0/g' "$hifi"
+  sed -i 's/${CardId}/0/g' "$hifi" "$voice"
   ucm() { ALSA_CONFIG_UCM2=$u alsaucm -c rangotest "$@"; }
   cp "$master" "$virtual"
   if ucm list _verbs 2>/dev/null | grep -q HiFi; then exit 1; fi
@@ -64,7 +76,14 @@ if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   [[ $(ucm get PlaybackPCM/Earpiece/HiFi) == *hw:0,0 ]]
   [[ $(ucm get CapturePCM/Mic/HiFi) == *hw:0,0 ]]
   [[ $(ucm get PlaybackPriority/Speaker/HiFi | cut -d= -f2) -gt $(ucm get PlaybackPriority/Earpiece/HiFi | cut -d= -f2) ]]
-  echo 'ok - alsaucm HiFi, playback routes, priority and capture'
+  [[ $(ucm list _verbs) == *"Voice Call"* ]]
+  devices=$(ucm list "_devices/Voice Call")
+  for dev in Earpiece Mic; do [[ $devices == *"$dev"* ]]; done
+  [[ $devices != *Speaker* ]]
+  [[ $(ucm get "PlaybackPCM/Earpiece/Voice Call") == *hw:0,0 ]]
+  [[ $(ucm get "CapturePCM/Mic/Voice Call") == *hw:0,0 ]]
+  [[ $(ucm get "TQ//Voice Call") == *=Voice ]]
+  echo 'ok - alsaucm HiFi and Voice Call, playback routes, priority and capture'
 else
   echo 'skip - alsaucm or alsa-ucm-conf unavailable'
 fi

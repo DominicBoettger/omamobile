@@ -59,6 +59,13 @@ listens to slot 0 only. Mic uses mask 7. WirePlumber uses software volume,
 48 kHz S16LE and four 10 ms periods. The session priorities target a
 fresh session. Explicit user choices and saved defaults can override them.
 
+The "Voice Call" verb ranks below HiFi and is never the default; a call
+client selects it. It offers only Earpiece and Mic on the same PCM. The
+earpiece follows stock's handset path with the left amplifier alone at
+the ceiling (stock uses gain 10 in calls) and the right one off. The
+cellular call's own audio runs between the AoC and the modem and is not
+routed by this verb.
+
 ## Executor handoff
 
 1. Read-only, low risk. Check release inputs, signatures and hashes,

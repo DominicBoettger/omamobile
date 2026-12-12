@@ -18,4 +18,6 @@ echo "options snd-soc-cs35l43 max_gain=$max_gain max_pcm=$max_pcm" > "$lib/modpr
 ucm=$share/alsa/ucm2
 install -Dm644 lga-aoc-audio.conf "$ucm/conf.d/lga-aoc-audio/lga-aoc-audio.conf"
 install -d "$ucm/Google/rango"
-sed -e "s/@GAIN@/$max_gain/g" -e "s/@PCM@/$max_pcm/g" HiFi.conf > "$ucm/Google/rango/HiFi.conf"
+for verb in HiFi VoiceCall; do
+	sed -e "s/@GAIN@/$max_gain/g" -e "s/@PCM@/$max_pcm/g" "$verb.conf" > "$ucm/Google/rango/$verb.conf"
+done
