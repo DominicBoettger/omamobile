@@ -1,21 +1,21 @@
 # SPDX-License-Identifier: MIT
 # Card from Linux 4048391da requires the built-in AoC exports from
 # a263d3044 even though the kernel release is unchanged. Install only
-# with that core. Codec from Linux 5f544adaf, SPI helper unchanged.
+# with that core. Codec from Linux 496f24e66, SPI helper unchanged.
 pkgname=omamobile-rango-audio-d120
 pkgver=0.1.4
-pkgrel=6
+pkgrel=7
 pkgdesc="Rango silent MPU diagnostic only (no audio activation)"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(GPL-2.0-only)
-depends=(kmod 'omamobile-rango-audio=0.1.2-6')
+depends=(kmod 'omamobile-rango-audio=0.1.2-7')
 options=(!strip !debug)
 _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
 source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
-  78aae8dd0ee8849bf7a01167e4bc7a09df343ecb3e29d7f9e10cd919d83b7c2a
+  4631839b8f339f0a8f8821aa1a6336c20a92088113a9f93d73de03af821c80b7
   2a7b159e41f2cd90e96dc042cf7356a56ad37e1014b2a6c7f00d490a6bfd9521
   8ade197e448ba5089047406b335fea88116cd919d808bffb7f27813ffa520a90
 )
