@@ -1,0 +1,14 @@
+[Unit]
+Description=Rango one-shot silent CS35L43 standby diagnostic
+After=systemd-modules-load.service local-fs.target
+Requires=sys-kernel-debug.mount
+After=sys-kernel-debug.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+UMask=0077
+LimitCORE=0
+PrivateMounts=yes
+TimeoutStartSec=90
+ExecStart=/usr/lib/omamobile/rango-dsp-standby

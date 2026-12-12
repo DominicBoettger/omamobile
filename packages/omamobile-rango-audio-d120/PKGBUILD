@@ -1,25 +1,42 @@
 # SPDX-License-Identifier: MIT
 # Card from Linux 4048391da requires the built-in AoC exports from
 # a263d3044 even though the kernel release is unchanged. Install only
-# with that core. Codec and SPI helper remain byte-identical to 0.1.0.
+# with that core. Test codec 26993ebee includes teardown fix 648ee11ff.
 pkgname=omamobile-rango-audio-d120
 pkgver=0.1.3
-pkgrel=2
-pkgdesc="Pixel 10 Pro Fold audio modules for the d120 kernel"
+pkgrel=3
+pkgdesc="Rango d120 silent standby diagnostic (disables daily audio)"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(GPL-2.0-only)
-depends=(kmod 'omamobile-rango-audio=0.1.1-1')
+depends=(kmod python util-linux coreutils 'omamobile-rango-audio=0.1.1-1')
 options=(!strip !debug)
 _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
-source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
+source=(
+  snd-soc-cs35l43.ko
+  snd-soc-lga-aoc.ko
+  spi18-enable.ko
+  omamobile-rango-dsp-standby.conf
+  standby.conf
+  omamobile-rango-dsp-standby.service
+  rango-dsp-standby
+)
 noextract=("${source[@]}")
 sha256sums=(
-  1ed97d644d79e064c3981743689eb847bf7eec1d59160be3a51b9576f61485bc
+  7dd1cbfdf478787077e863b9a7dc56a6fd32bab7bdda3ecfffccf48e0a10a26f
   2a7b159e41f2cd90e96dc042cf7356a56ad37e1014b2a6c7f00d490a6bfd9521
   8ade197e448ba5089047406b335fea88116cd919d808bffb7f27813ffa520a90
+  1cdb1abcda71f2aa9656feba084f202249abe4c968dd301cd82a972e9d85112f
+  3a033ff18b6244702a9b4cb9a54c52c8a940b85b6e39078b8c96e9baee65ce53
+  bf3dfb38afda60053f49cf83efbf4bac99c709f516e32de00cbed63b19414922
+  366c8c733fe7eacfe47455aafe6124021cedfbdd6f0bd4002942d5a345c03ee8
 )
 
 package() {
-  install -Dm644 -t "$pkgdir/usr/lib/modules/$_release/updates" "${source[@]}"
+  local lib="$pkgdir/usr/lib"
+  install -Dm644 -t "$lib/modules/$_release/updates" "${source[@]:0:3}"
+  install -Dm644 -t "$lib/modprobe.d" omamobile-rango-dsp-standby.conf
+  install -Dm644 -t "$lib/systemd/system/omamobile-rango-audio.service.d" standby.conf
+  install -Dm644 -t "$lib/systemd/system" omamobile-rango-dsp-standby.service
+  install -Dm755 -t "$lib/omamobile" rango-dsp-standby
 }

@@ -1,0 +1,241 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""One silent paired probe. No persistent calibration or runtime overrides."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import time
+
+INPUT = Path('/run/rango-dsp-input')
+RESULT = Path('/run/rango-dsp-result')
+MOUNT = Path('/run/rango-dsp-persist')
+MODULE = Path('/sys/module')
+SPI = Path('/sys/bus/spi')
+DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
+PIN = '14b23bf9b3b825f4c1201ff1d7549b161040c5b87a1ea5a7226e6ca3d1ac9bf5'
+ASSETS = {
+    'cs35l43-dsp1-spk-prot.wmfw':
+        '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
+    'R-cs35l43-dsp1-spk-prot.wmfw':
+        '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
+    'cs35l43-dsp1-spk-prot.bin':
+        '565f9604eb64c87c6749fe6537d8f40b784b1880d97f5dbb63250ba7a51870e6',
+    'R-cs35l43-dsp1-spk-prot.bin':
+        '13a799b6288e17ef6cbc54aabcb2db85d0d4c313a6868df1b770766587294856',
+    'cs35l43-delta-3-spk-prot.bin':
+        'c0849977f835579dd2ee6ea74046d6e320043045e3dde96d4553cc31190d76f7',
+    'cs35l43-delta-4-spk-prot.bin':
+        '579f477fa8c3f652d0071f5249e2f6693859b955c2f70eed2dbd7d650e1172ae',
+}
+
+
+def require(ok):
+    if not ok:
+        raise ValueError
+
+
+def run(*args):
+    return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=35,
+                                   stdin=subprocess.DEVNULL).decode().strip()
+
+
+def private(path, mode):
+    info = path.lstat()
+    require(info.st_uid == info.st_gid == 0 and info.st_mode == mode)
+    if stat.S_ISREG(mode):
+        require(info.st_nlink == 1)
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def inputs():
+    private(INPUT, stat.S_IFDIR | 0o700)
+    fs, opts = run('findmnt', '-rn', '-o', 'FSTYPE,OPTIONS', '-M', INPUT).split()
+    require(fs == 'tmpfs' and {'noswap', 'nodev', 'nosuid', 'noexec'} <= set(opts.split(',')))
+    require({p.name for p in INPUT.iterdir()} == set(ASSETS) | {'cal.sha256'})
+    for name in (*ASSETS, 'cal.sha256'):
+        private(INPUT / name, stat.S_IFREG | 0o400)
+    for name, sha in ASSETS.items():
+        require(digest(INPUT / name) == sha)
+    expected = (INPUT / 'cal.sha256').read_bytes()
+    require(re.fullmatch(rb'[0-9a-f]{64}\n', expected))
+    return expected[:-1].decode()
+
+
+def unmounted(dev):
+    require(stat.S_ISBLK(dev.stat().st_mode))
+    n = dev.stat().st_rdev
+    key = f'{os.major(n)}:{os.minor(n)}'
+    for pid in ('1', 'self'):
+        require(all(line.split()[2] != key for line in
+                    Path('/proc', pid, 'mountinfo').read_text().splitlines()))
+    require(run('blockdev', '--getro', dev) == '1')
+    require(run('blockdev', '--getsize64', dev) == '134217728')
+
+
+def copy_cal(expected):
+    source = MOUNT / 'audio/speaker.cal'
+    require(stat.S_ISDIR(source.parent.lstat().st_mode))
+    st = source.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_size == 48)
+    target = INPUT / 'speaker.cal'
+    with source.open('rb') as src:
+        fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o400)
+        try:
+            require(os.sendfile(fd, src.fileno(), None, 48) == 48)
+        finally:
+            os.close(fd)
+    private(target, stat.S_IFREG | 0o400)
+    # No calibration bytes in the interpreter or command arguments.
+    for path in (source, target):
+        require(run('sha256sum', path).split()[0] == expected)
+
+
+def calibration(expected):
+    part, = [s for s in Path('/sys/block').glob('sd*/sd*') if (s / 'partition').exists()
+             if 'PARTNAME=persist' in (s / 'uevent').read_text().splitlines()]
+    dev = Path('/dev') / part.name
+    unmounted(dev)
+    require((part / 'dev').read_text().strip() ==
+            f'{os.major(dev.stat().st_rdev)}:{os.minor(dev.stat().st_rdev)}')
+    before = digest(dev)
+    MOUNT.mkdir(mode=0o700)
+    try:
+        run('mount', '-t', 'f2fs', '-o', 'ro,norecovery,nosuid,nodev,noexec', dev, MOUNT)
+        try:
+            src, fs, opts = run('findmnt', '-rn', '-o', 'SOURCE,FSTYPE,OPTIONS',
+                                '-M', MOUNT).split()
+            require(dev.samefile(src) and fs == 'f2fs')
+            require({'ro', 'norecovery', 'nodev', 'nosuid', 'noexec'} <= set(opts.split(',')))
+            copy_cal(expected)
+        finally:
+            run('umount', MOUNT)
+    finally:
+        MOUNT.rmdir()
+        unmounted(dev)
+        require(digest(dev) == before)
+
+
+def quiet():
+    require(not (MODULE / 'snd_soc_lga_aoc').exists())
+    require(not Path('/proc/asound/lgaaocaudio').exists())
+    dbg = Path('/sys/kernel/debug/lga-aoc')
+    require((dbg / 'services').read_text().splitlines()[0] == 'offline')
+    require('gsa_aoc_state: 0 (inactive)' in (dbg / 'info').read_text().splitlines())
+    for status in Path('/proc/asound').glob('card*/pcm*/sub*/hw_params'):
+        require(status.read_text().strip() == 'closed')
+
+
+def codec():
+    root = MODULE / 'snd_soc_cs35l43'
+    require(digest(root / 'notes/.note.gnu.build-id') == PIN)
+    for key, value in [('standby_test', 'Y'), ('max_gain', '6'), ('max_pcm', '817')]:
+        require((root / 'parameters' / key).read_text().strip() == value)
+
+
+def records(fd):
+    while True:
+        try:
+            raw = os.read(fd, 65536)
+        except BlockingIOError:
+            return
+        header, body = raw.split(b';', 1)
+        yield int(header.split(b',')[1]), body.split(b'\n')[0]
+
+
+def evidence(previous, rows):
+    result = []
+    for seq, body in rows:
+        require(seq == previous + 1)
+        previous = seq
+        if b'standby ' not in body:
+            continue
+        i = len(result)
+        if i < 2:
+            prefix = f'cs35l43 spi2.{i}: '.encode()
+            require(body.startswith(prefix))
+            line = body[len(prefix):].decode('ascii')
+            require(re.fullmatch(
+                f'standby side={i} fw=1820d6 version=071d01 model=323 cal=ok delta={i+3} '
+                r'words=15 halo=2 heartbeat=ok error=0 scratch=0 audio=[0-9]+ off=both stopped=1',
+                line))
+            result.append(line)
+        else:
+            require(i == 2 and re.fullmatch(
+                rb'cs35l43 spi2\.[01]: standby pair complete, reset asserted', body))
+            result.append('RESET_LOW=1')
+    require(len(result) == 3)
+    return result
+
+
+def probe():
+    quiet()
+    require((DT / 'status').read_bytes() == b'disabled\0')
+    require(all(not (MODULE / m).exists() for m in ('snd_soc_cs35l43', 'spi18_enable')))
+    run('modprobe', 'snd-soc-cs35l43')
+    codec()
+    quiet()
+    fd = os.open('/dev/kmsg', os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        previous = None
+        for seq, body in records(fd):
+            require(b'standby side=' not in body and b'standby pair' not in body)
+            previous = seq
+        require(previous is not None)
+        run('modprobe', 'spi18-enable')
+        deadline = time.monotonic() + 25
+        devices = [SPI / 'devices' / f'spi2.{i}' for i in range(2)]
+        rows = []
+        while True:
+            rows.extend(records(fd))
+            if any(b'standby pair complete, reset asserted' in b for _, b in rows):
+                break
+            require(len(rows) < 4096)
+            require(time.monotonic() < deadline)
+            time.sleep(0.1)
+        for i, p in enumerate(devices):
+            require((p / 'driver').samefile(SPI / 'drivers/cs35l43'))
+            require((p / 'of_node').samefile(DT / f'cs35l43@{i}'))
+        codec()
+        quiet()
+        rows.extend(records(fd))
+        return evidence(previous, rows)
+    finally:
+        os.close(fd)
+
+
+def interrupt(*_):
+    raise InterruptedError
+
+
+def main():
+    os.umask(0o077)
+    require(os.getuid() == 0)
+    with RESULT.open('x') as out:
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(sig, interrupt)
+        expected = inputs()
+        try:
+            calibration(expected)
+            status = probe()
+        finally:
+            for name in ('speaker.cal', 'cal.sha256', *ASSETS):
+                (INPUT / name).unlink(missing_ok=True)
+            require(not any(INPUT.iterdir()))
+        print('CAL_VALID=1', 'CAL_MATCH=1', 'PERSIST_UNCHANGED=yes',
+              *status, 'INPUTS_REMOVED=1', 'DSP_STANDBY=PASS', sep='\n', file=out)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception:
+        print('DSP_STANDBY=STOP')
+        raise SystemExit(1)
