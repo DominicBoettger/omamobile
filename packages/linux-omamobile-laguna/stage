@@ -12,11 +12,8 @@
 #   arch/arm64/boot/Image              the uncompressed arm64 kernel
 #   vmlinux                            for its .notes section (/sys/kernel/notes)
 #   modules-<release>.tar.zst          the modules as installed, <release>/... inside
-#   PAIR                               KEY=value lines naming the build:
-#       RELEASE=<release>  COMMIT=<40 hex>  TAG=<tag>
-#       NOTES_SHA256=<sha256 of /sys/kernel/notes, vmlinux's .notes bytes>
-#       BOOT_IMG_SHA256=<sha256 of boot.img padded to the 64 MiB boot_b
-#       partition, as the device step pins and flashes it>
+#   PAIR                               the build's record of itself (lib/pair)
+#   boot.img                           optional: checked against PAIR if present
 #
 # The source is a clean checkout (KERNEL_DIR) of a Rango tag,
 # rango-tested/laguna-*, that the fork (LINUX_LAGUNA_REMOTE, default
@@ -41,15 +38,15 @@ on_fork() {
   [[ $got == "$2" ]] || die "$1 on $REMOTE is ${got:0:12}, not ${2:0:12}"
 }
 
-# pair_value FILE KEY
-pair_value() { sed -n "s/^$2=//p" "$1" | head -1; }
+source "$here/lib/pair"
 
 if [[ ${1:-} == --verify ]]; then
   pre=${2:-$here/prebuilt}
   [[ -f $pre/kernel.release && -f $pre/SHA256SUMS ]] || die "no staged kernel in $pre"
   (cd "$pre" && sha256sum --quiet --strict -c SHA256SUMS) || die "$pre fails its checksums"
+  pair_check "$pre/PAIR" || die "$pre/PAIR is not a well-formed PAIR"
+  pair_artifacts "$pre/PAIR" "$pre/Image" "$pre/modules.tar.zst" || die "$pre does not hold the build PAIR names"
   tag=$(pair_value "$pre/PAIR" TAG) commit=$(pair_value "$pre/PAIR" COMMIT)
-  [[ $tag =~ $TAG_RE && $commit =~ ^[0-9a-f]{40}$ ]] || die "$pre/PAIR names no Rango tag and commit"
   on_fork "$tag" "$commit"
   echo "verified: $(cat "$pre/kernel.release") is $tag (${commit:0:12}) on $REMOTE"
   exit 0
@@ -83,10 +80,16 @@ for ko in kernel/drivers/gpu/drm/imagination/powervr.ko kernel/drivers/clk/googl
 done
 
 [[ -f $pair ]] || die "no $pair (the build step writes it)"
+pair_check "$pair" || die "$pair is not a well-formed PAIR"
+pair_artifacts "$pair" "$image" "$modules" || die "the artifacts in $out are not the build PAIR names"
+if [[ -f $out/boot.img ]]; then
+  (( $(stat -c %s "$out/boot.img") <= 67108864 )) || die "$out/boot.img is larger than the 64 MiB boot_b partition"
+  boot=$( { cat "$out/boot.img"; head -c $((67108864 - $(stat -c %s "$out/boot.img"))) /dev/zero; } | sha256sum | cut -d' ' -f1)
+  [[ $boot == "$(pair_value "$pair" BOOT_IMG_SHA256)" ]] || die "$out/boot.img padded to 64 MiB is not PAIR's BOOT_IMG_SHA256"
+fi
 [[ $(pair_value "$pair" RELEASE) == "$rel" ]] || die "PAIR names another release than $rel"
 [[ $(pair_value "$pair" COMMIT) == "$commit" ]] || die "PAIR names another commit than ${commit:0:12}"
 [[ $(pair_value "$pair" TAG) == "$tag" ]] || die "PAIR names another tag than $tag"
-[[ $(pair_value "$pair" BOOT_IMG_SHA256) =~ ^[0-9a-f]{64}$ ]] || die "PAIR has no BOOT_IMG_SHA256"
 command -v llvm-objcopy >/dev/null || die "needs llvm-objcopy (for vmlinux's .notes)"
 [[ -s $out/vmlinux ]] || die "no $out/vmlinux"
 notes_file=$(mktemp)

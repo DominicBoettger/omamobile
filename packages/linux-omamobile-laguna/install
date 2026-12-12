@@ -30,7 +30,10 @@ for f in Image modules.tar.zst kernel.release SOURCE PAIR; do
   grep -cE "  $f$" "$pre/SHA256SUMS" >/dev/null || die "$pre/SHA256SUMS does not cover $f"
 done
 rel=$(cat "$pre/kernel.release")
-[[ $(sed -n 's/^RELEASE=//p' "$pre/PAIR") == "$rel" ]] || die "$pre/PAIR names another release than $rel"
+source lib/pair
+pair_check "$pre/PAIR" || die "$pre/PAIR is not a well-formed PAIR"
+[[ $(pair_value "$pre/PAIR" RELEASE) == "$rel" ]] || die "$pre/PAIR names another release than $rel"
+pair_artifacts "$pre/PAIR" "$pre/Image" "$pre/modules.tar.zst" || die "$pre does not hold the build PAIR names"
 [[ $(od -An -tx1 -j56 -N4 "$pre/Image" | tr -d ' \n') == 41524d64 ]] || die "$pre/Image is not an arm64 Image"
 
 m=$d/usr/lib/modules

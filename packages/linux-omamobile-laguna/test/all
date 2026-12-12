@@ -10,7 +10,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 PKG=$PWD
 fail() { printf 'not ok - %s\n' "$1" >&2; exit 1; }
 pass() { printf 'ok - %s\n' "$1"; }
-for f in stage install test/all PKGBUILD; do bash -n "$f" || fail "$f parses"; done
+for f in stage install lib/pair test/all PKGBUILD; do bash -n "$f" || fail "$f parses"; done
 pass "scripts parse"
 for tool in zstd git cc llvm-objcopy; do
   command -v $tool >/dev/null || { pass "# SKIP no $tool"; exit 0; }
@@ -50,14 +50,19 @@ printf 'kernel/drivers/gpu/drm/imagination/powervr.ko\n' > "$t/tree/$REL/modules
 : > "$t/tree/$REL/modules.builtin"
 : > "$t/tree/$REL/modules.dep"
 tar --zstd -cf "$o/modules-$REL.tar.zst" -C "$t/tree" "$REL"
-write_pair() { # [KEY=override]
-  local release=$REL commit=$COMMIT tag=$TAG notes=$NOTES boot=$(printf '%064d' 1) kv
+write_pair() { # [KEY=override] ...; KEY+=value appends one more line
+  local release=$REL commit=$COMMIT tag=$TAG notes=$NOTES boot=$(printf '%064d' 1) kv extra=
+  local image=$(sha256sum < "$o/arch/arm64/boot/Image" | cut -d' ' -f1)
+  local modules=$(sha256sum < "$o/modules-$REL.tar.zst" | cut -d' ' -f1)
   for kv in "$@"; do case $kv in
+    *+=*) extra+="${kv%%+=*}=${kv#*+=}"$'\n' ;;
     RELEASE=*) release=${kv#*=} ;; COMMIT=*) commit=${kv#*=} ;; TAG=*) tag=${kv#*=} ;;
     NOTES_SHA256=*) notes=${kv#*=} ;; BOOT_IMG_SHA256=*) boot=${kv#*=} ;;
+    IMAGE_SHA256=*) image=${kv#*=} ;; MODULES_SHA256=*) modules=${kv#*=} ;;
   esac; done
-  printf 'RELEASE=%s\nCOMMIT=%s\nTAG=%s\nNOTES_SHA256=%s\nBOOT_IMG_SHA256=%s\n' \
-    "$release" "$commit" "$tag" "$notes" "$boot" > "$o/PAIR"
+  printf 'RELEASE=%s\nCOMMIT=%s\nTAG=%s\nNOTES_SHA256=%s\nBOOT_IMG_SHA256=%s\nIMAGE_SHA256=%s\nMODULES_SHA256=%s\n' \
+    "$release" "$commit" "$tag" "$notes" "$boot" "$image" "$modules" > "$o/PAIR"
+  printf '%s' "$extra" >> "$o/PAIR"
 }
 refused() { # name expected-message [stage args]
   local name=$1 want=$2; shift 2
@@ -75,7 +80,33 @@ refused "a PAIR of another commit" "PAIR names another commit"
 write_pair RELEASE=7.3.0-other
 refused "a PAIR of another release" "PAIR names another release"
 write_pair BOOT_IMG_SHA256=none
-refused "a PAIR without the boot image" "PAIR has no BOOT_IMG_SHA256"
+refused "a PAIR without the boot image" "BOOT_IMG_SHA256='none' is malformed"
+write_pair "NOTES_SHA256+=$(printf '%064d' 0)"
+refused "a second, contradicting NOTES_SHA256 after the right one" "NOTES_SHA256 appears 2 times"
+write_pair "NOTES_SHA256=$(printf '%064d' 0)" "NOTES_SHA256+=$NOTES"
+refused "a second, contradicting NOTES_SHA256 before the right one" "NOTES_SHA256 appears 2 times"
+write_pair "NOTES_SHA256+=$NOTES"
+refused "an identical duplicate NOTES_SHA256" "NOTES_SHA256 appears 2 times"
+write_pair "SOMETHING+=else"
+refused "an unknown PAIR key" "unknown key SOMETHING"
+# A stale modules archive of another build with the same release
+write_pair
+mv "$o/modules-$REL.tar.zst" "$t/modules.keep"
+echo other-build > "$t/tree/$REL/kernel/drivers/gpu/drm/imagination/powervr.ko"
+tar --zstd -cf "$o/modules-$REL.tar.zst" -C "$t/tree" "$REL"
+refused "a modules archive of another build with the same release" "is not the build's modules"
+mv "$t/modules.keep" "$o/modules-$REL.tar.zst"
+echo gpu/drm/imagination/powervr > "$t/tree/$REL/kernel/drivers/gpu/drm/imagination/powervr.ko"
+cp "$o/arch/arm64/boot/Image" "$t/Image.keep"
+printf 'x' >> "$o/arch/arm64/boot/Image"
+refused "an Image of another build" "is not the build's Image"
+cp "$t/Image.keep" "$o/arch/arm64/boot/Image"
+printf 'boot' > "$o/boot.img"
+refused "a boot.img that is not PAIR's" "is not PAIR's BOOT_IMG_SHA256"
+write_pair "BOOT_IMG_SHA256=$( { printf boot; head -c $((67108864 - 4)) /dev/zero; } | sha256sum | cut -d' ' -f1)"
+./stage "$o" "$t/pre-boot" > "$t/log" 2>&1 || fail "a boot.img matching PAIR padded to 64 MiB: $(cat "$t/log")"
+rm -rf "$t/pre-boot" "$o/boot.img"
+pass "a boot.img matching PAIR padded to 64 MiB is taken"
 write_pair
 mv "$o/modules-$REL.tar.zst" "$t/modules.keep"
 tar --zstd -cf "$o/modules-$REL.tar.zst" -C "$t/tree" --exclude=powervr.ko "$REL"
@@ -108,6 +139,12 @@ grep -qx "NOTES_SHA256=$NOTES" "$s/PAIR" || fail "PAIR is installed"
 grep -qx "tag $TAG" "$s/SOURCE" || fail "SOURCE names the tag"
 [[ $(cat "$s/kernel.release") == "$REL" ]] || fail "kernel.release"
 pass "package layout"
+cp -r "$t/pre" "$t/pre-dup"
+echo "NOTES_SHA256=$(printf '%064d' 0)" >> "$t/pre-dup/PAIR"
+(cd "$t/pre-dup" && find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | xargs sha256sum) > "$t/pre-dup/SHA256SUMS"
+if ./install "$t/dest-dup" "$t/pre-dup" >/dev/null 2>&1; then fail "install refuses a PAIR with a duplicate key"; fi
+if ./stage --verify "$t/pre-dup" >/dev/null 2>&1; then fail "stage --verify refuses a PAIR with a duplicate key"; fi
+pass "install and stage --verify refuse a PAIR with a duplicate key"
 echo tampered >> "$t/pre/Image"
 if ./install "$t/dest2" "$t/pre" >/dev/null 2>&1; then fail "a changed prebuilt/ is refused"; fi
 pass "a changed prebuilt/ is refused"
