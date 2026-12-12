@@ -19,7 +19,7 @@ import time
 
 RELEASE = "7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120"
 KERNEL_NOTES = "dbcef4775a5d849a7f3bf1c5497f92e72176c2630d5c5705e1b4e21a26dba60f"
-NATIVE_HELPER = "60d6010309d1c642bd807d46ec8c3ffdde3d4ebb676bc1601a0245e79b92bb9a"
+NATIVE_HELPER = "b02aae9e2dbd7fa941d830b6d5b37305a71f912ef587847fd94cc255dee010e8"
 # The initramfs writes the pending marker; once USB SSH works,
 # rango-boot-ready (omamobile-rango-fastboot-native 0.1.1-13) renames it to
 # the ready marker. Either one, holding this boot's ID, marks a guarded boot.
