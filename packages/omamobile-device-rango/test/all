@@ -588,6 +588,18 @@ grep -qx -- '--enable-gpu-rasterization' <<< "$cout"
 #     256M Mesa cache cap, Bluetooth coex/addr units, and rango dual-panel files cleanly.
 "$pkg_dir/install" "$tmp/stage"
 grep -qx "HandleLidSwitch=ignore" "$tmp/stage/usr/lib/systemd/logind.conf.d/10-omamobile-lid.conf"
+# journald limits that fit the small root: exactly these three settings.
+jconf="$tmp/stage/usr/lib/systemd/journald.conf.d/10-omamobile-rango.conf"
+[[ $(grep -vE '^\s*(#|$)' "$jconf") == $'[Journal]\nSystemKeepFree=512M\nSystemMaxUse=256M\nSystemMaxFileSize=32M' ]] ||
+  fail "journald drop-in settings"
+# The module-tree cleanup never runs on Rango: each drop-in's only setting is
+# a condition on its own installed path, so it holds while it is installed.
+for u in service timer; do
+  rel=usr/lib/systemd/system/omamobile-modules-cleanup.$u.d/10-rango.conf
+  [[ -f "$tmp/stage/$rel" ]] || fail "missing $rel"
+  [[ $(grep -vE '^\s*(#|$)' "$tmp/stage/$rel") == "[Unit]"$'\n'"ConditionPathExists=!/$rel" ]] ||
+    fail "$rel must only hold the cleanup off"
+done
 [[ -x "$tmp/stage/usr/local/bin/chromium" ]]
 [[ -x "$tmp/stage/usr/local/bin/laguna-hyprland-session" ]]
 [[ -x "$tmp/stage/usr/local/bin/rango-lid-state" ]]

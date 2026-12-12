@@ -71,3 +71,24 @@ NetworkManager associated over Wi-Fi and three gateway probes succeeded with
 Hyprland running. The test profile lived in /run. The first boot suspended
 during user setup with the Fold closed. Applying the Fold lid policy to logind
 kept setup reachable over USB.
+
+## Root space, journal limits and module trees (2026-12-12)
+
+The root file system (`sda35`, ext4) is about 10.4 GiB and was 98 % full
+(255 MiB free). journald's default keeps 15 % of the file system free
+(about 1.6 GiB) and keeps no archived journal file below that, so each
+rotation dropped the oldest entries of the running boot: on a K2 RAM boot
+the journal started at 7.5 s and the kernel journal at 22 s, although the
+kmsg ring was complete from sequence 0 and journald ran from 3.6 s.
+`omamobile-device-rango` 0.1.5-6 sets explicit limits that fit this root
+(`journald.conf.d/10-omamobile-rango.conf`: keep 512 MiB free, use at most
+256 MiB, rotate at 32 MiB). Device steps check `FREE_ROOT` (MiB free on
+`/`) against at least 1024 MiB.
+
+The same package holds omamobile-omarchy's module-tree cleanup off on this
+device (`omamobile-modules-cleanup.{service,timer}.d/10-rango.conf`). Two
+unowned trees (`7.3.0-rc6-omamobile-push1-g95add9f147f2`, the session
+installed on 2026-12-05, and `…-rango-pcieclass-fdba4580451c-u1`) stay; it
+is not recorded which kernel each slot boots, and the cleanup would remove
+the older unowned tree once a third arrives. Old trees go by hand, by
+release name, after checking which boot image uses them.
