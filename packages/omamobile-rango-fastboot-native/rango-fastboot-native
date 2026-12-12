@@ -55,6 +55,8 @@ MANAGER = ("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedes
 WATCHDOG_DEVICE = 's "/dev/watchdog1"'
 RUNTIME_OFF = "t 0"
 RUNTIME_ARMED = "t 30000000"
+# The daily RebootWatchdogSec (2 min); a request never writes it.
+REBOOT_WATCHDOG = "t 120000000"
 WATCHDOG_NODES = ["watchdog@200c4000", "watchdog@200c5000"]
 RFKILL_FRAGMENTS = {
     "systemd-rfkill.socket": "5cda320376c6bcb9c5b75637d01507ece1100b0d352dd5be2bc0416c2a63e2af",
@@ -245,7 +247,7 @@ class Machine:
     def watchdog_states(self, watchdogs):
         params = "/sys/module/watchdog/parameters"
         args = self.text("/proc/cmdline").split()
-        require(not any(arg.startswith(("watchdog.open_timeout=", "watchdog.handle_boot_enabled=")) for arg in args) and
+        require(not any(arg.startswith("watchdog.") for arg in args) and
                 self.text(f"{params}/handle_boot_enabled").strip() == "Y" and
                 self.text(f"{params}/open_timeout").strip() == "0", "indefinite kernel watchdog handling unconfirmed")
         states, nodes = {}, []
@@ -277,7 +279,7 @@ class Machine:
         systemd stops watchdog1 through the watchdog core; nothing arms it
         again before the next boot's rango-watchdog-arm. The reboot watchdog
         is not touched."""
-        reboot = self.manager_property("RebootWatchdogUSec")
+        require(self.manager_property("RebootWatchdogUSec") == REBOOT_WATCHDOG, "unexpected reboot watchdog")
         if self.watchdogs_ready(watchdogs):
             self.set_runtime_watchdog_off()
         require(self.manager_property("RuntimeWatchdogUSec") == RUNTIME_OFF, "runtime watchdog read back not 0")
@@ -289,7 +291,7 @@ class Machine:
                 if attempt == tries - 1:
                     raise
                 time.sleep(0.25)
-        require(self.manager_property("RebootWatchdogUSec") == reboot, "reboot watchdog changed")
+        require(self.manager_property("RebootWatchdogUSec") == REBOOT_WATCHDOG, "reboot watchdog changed")
 
     def quiet_jobs(self):
         require(not self.ctl("list-jobs", "--no-legend"), "systemd still has pending jobs")
@@ -534,8 +536,9 @@ def run(machine, action):
     root = machine.root(before_drain=True)
     require(root.is_mode("rw") or root.is_mode("ro"), "root mount and superblock have different write modes")
     machine.verify_rfkill_conditions()
-    # The last check before the first change: the isolation below stops the
-    # system bus, and the drain's watchdog gate then requires it off.
+    # The last check before the restore record and the isolation: the
+    # isolation stops the system bus, and the drain's watchdog gate then
+    # requires the runtime watchdog off.
     machine.disarm_runtime_watchdog()
     record = {"boot": boot, "mount": root.identity, "flags": root.flags, "was_rw": root.is_mode("rw"),
               "rfkill_inhibit": secrets.token_hex(32)}

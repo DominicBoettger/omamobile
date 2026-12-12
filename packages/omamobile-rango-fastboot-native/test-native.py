@@ -499,11 +499,19 @@ class NativeTests(unittest.TestCase):
 
     def test_ready_refuses_watchdog_boot_arguments_and_inventory(self):
         m, root, _, _ = self.watchdog_machine()
-        m.text = {"/proc/cmdline": "rdinit=/init watchdog.handle_boot_enabled=0",
-                  "/sys/module/watchdog/parameters/handle_boot_enabled": "Y\n",
-                  "/sys/module/watchdog/parameters/open_timeout": "0\n"}.__getitem__
-        with self.assertRaises(Refused):
-            m.watchdogs_ready(root)
+        for arg in ("watchdog.handle_boot_enabled=0", "watchdog.open_timeout=5", "watchdog.test_option=1",
+                    "watchdog.stop_on_reboot=0"):
+            with self.subTest(arg=arg):
+                text = {"/proc/cmdline": "rdinit=/init " + arg,
+                        "/sys/module/watchdog/parameters/handle_boot_enabled": "Y\n",
+                        "/sys/module/watchdog/parameters/open_timeout": "0\n"}.__getitem__
+                m.text = text
+                with self.assertRaisesRegex(Refused, "kernel watchdog handling"):
+                    m.watchdogs_ready(root)
+                idle, idle_root, _, _ = self.watchdog_machine("t 0", ("inactive", "inactive"))
+                idle.text = text
+                with self.assertRaisesRegex(Refused, "kernel watchdog handling"):
+                    idle.watchdogs_idle(idle_root)
         m, root, _, _ = self.watchdog_machine()
         extra = root / "watchdog2"
         (extra / "device").mkdir(parents=True)
@@ -547,6 +555,15 @@ class NativeTests(unittest.TestCase):
         with self.assertRaises(Refused):
             m.disarm_runtime_watchdog(root, tries=2)
         self.assertEqual(writes, [])
+
+    def test_disarm_requires_the_daily_reboot_watchdog_before_any_write(self):
+        for value in ("", "t 0", "t 60000000", "t ", "u 120000000", "t 120000000 "):
+            with self.subTest(value=value):
+                m, root, props, writes = self.watchdog_machine()
+                props["RebootWatchdogUSec"] = value
+                with self.assertRaisesRegex(Refused, "unexpected reboot watchdog"):
+                    m.disarm_runtime_watchdog(root, tries=2)
+                self.assertEqual(writes, [])
 
     def test_disarm_refuses_a_changed_reboot_watchdog(self):
         m, root, props, writes = self.watchdog_machine()

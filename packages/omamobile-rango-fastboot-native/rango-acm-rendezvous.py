@@ -47,7 +47,7 @@ NATIVE = Path("/usr/bin/rango-fastboot-native")
 # with the runtime watchdog taken off by the helper itself). Its hash
 # pins exactly that file.
 NATIVE_HASHES = (
-    "60d6010309d1c642bd807d46ec8c3ffdde3d4ebb676bc1601a0245e79b92bb9a",
+    "b02aae9e2dbd7fa941d830b6d5b37305a71f912ef587847fd94cc255dee010e8",
 )
 PREFIX = b"RANGO-RETURN1 "
 MAX_LINE = 4096
