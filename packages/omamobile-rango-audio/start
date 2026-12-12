@@ -1,7 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Readiness checks before the two one-shot firmware writes. No reload or
-# unload on failure. The executor can recover by disabling the unit at boot.
+# Silent diagnostic only. This package has no AoC activation path.
 set -euo pipefail
 
 fail() { echo "Rango audio: $*" >&2; exit 1; }
@@ -31,14 +30,6 @@ amps_bound() {
   done
 }
 
-online() {
-  local svc
-  for svc in audio_output_control audio_input_control audio_playback1 audio_capture0; do
-    grep -Eq "^[[:space:]]+[0-9]+ $svc( |$)" "$dbg/services" || return 1
-  done
-  [[ -d $root/proc/asound/lgaaocaudio/pcm0p && -d $root/proc/asound/lgaaocaudio/pcm0c ]]
-}
-
 wait_for() {
   local i
   for ((i=0; i<$2; i++)); do
@@ -58,8 +49,14 @@ boot() {
   local spi=$dt/soc/spi@db13000 aoc=$dt/soc/aoc@9000000
   local card=$root/sys/module/snd_soc_lga_aoc/parameters codec=$root/sys/module/snd_soc_cs35l43/parameters
   local fw=google/aoc-rango.bin side
+  [[ $# == 0 ]] || fail "no continuation"
+  step=policy
   local review_hold=
   source "$root/usr/lib/omamobile/rango-audio.limits"
+  [[ $review_hold == 1 ]] || fail "invalid review flag"
+  local held=$root/run/omamobile-rango-audio.held id
+  [[ ! -e $held && ! -L $held ]] || fail "review pending"
+  step=board
   grep -zqx 'google,lga-rango' "$dt/compatible" || fail "wrong board"
   expect "$aoc/status" okay
   expect "$aoc/firmware-name" "$fw"
@@ -72,6 +69,7 @@ boot() {
   firmware
   # The device package normally loads the card at boot. Never replace a
   # running module. Refuse the old d120 module before enabling SPI18.
+  step=modules
   modprobe snd-soc-lga-aoc
   expect "$card/amp_interlock" Y
   expect "$card/tdm0_amps" Y
@@ -81,38 +79,45 @@ boot() {
   modprobe snd-soc-cs35l43
   expect "$codec/max_gain" "$max_gain"
   expect "$codec/max_pcm" "$max_pcm"
-  local held=$root/run/omamobile-rango-audio.held id
-  [[ $review_hold == 1 || $review_hold == 0 ]] || fail "invalid review flag"
-  if (( $# )); then
-    [[ $# == 2 && $1 == --continue && $review_hold == 1 ]] || fail "unexpected arguments"
-    id=$(cat "$root/proc/sys/kernel/random/boot_id") || fail "boot id unavailable"
-    [[ $2 == "$id" && -n $id && -f $held && ! -L $held ]] &&
-      cmp -s "$held" <(echo "$id") || fail "wrong review boot"
-    "$root/usr/lib/omamobile/rango-protect" check || fail "protection changed"
-  else
-    [[ ! -e $held && ! -L $held ]] || fail "review pending"
-    expect "$spi/status" disabled
-    "$root/usr/lib/omamobile/rango-protect" || fail "protection failed"
-  fi
+  step=preload
+  expect "$spi/status" disabled
+  "$root/usr/lib/omamobile/rango-protect" || fail "preload failed"
   wait_for amps_bound 15
+  step=hold
   offline
   [[ ! -e $root/proc/asound/lgaaocaudio ]] || fail "unexpected card"
-  if [[ $review_hold == 1 && $# == 0 ]]; then
-    id=$(cat "$root/proc/sys/kernel/random/boot_id") || fail "boot id unavailable"
-    [[ -n $id && ! -e $root/run/omamobile-rango-audio.attempted ]] || fail "invalid hold"
-    (umask 077; set -C; echo "$id" > "$held") || fail "hold failed"
-    echo AUDIO_HELD=1
-    return 0
+  id=$(cat "$root/proc/sys/kernel/random/boot_id") || fail "boot id unavailable"
+  [[ -n $id && ! -e $root/run/omamobile-rango-audio.attempted ]] || fail "invalid hold"
+  (umask 077; set -C; echo "$id" > "$held") || fail "hold failed"
+  echo AUDIO_HELD=1
+}
+
+verdict() {
+  local rc=$1
+  trap - EXIT
+  if ((rc == 0)) && [[ $step == held ]]; then
+    echo AUDIO_BOOT=HELD
+  else
+    ((rc)) || rc=1
+    echo "AUDIO_BOOT=STOP step=$step rc=$rc" >&2
   fi
-  (set -C; : > "$root/run/omamobile-rango-audio.attempted") || fail "already attempted"
-  timeout 180 bash -c 'printf %s "$1" > "$2"' _ "$fw" "$dbg/load"
-  timeout 60 bash -c 'printf 1 > "$1"' _ "$dbg/start"
-  wait_for online 80
+  exit "$rc"
+}
+
+run_boot() {
+  step=arguments
+  trap 'verdict "$?"' EXIT
+  trap 'exit 143' TERM
+  trap 'exit 130' INT
+  trap 'exit 129' HUP
+  release=${release:-$(uname -r)}
+  boot "$@"
+  step=held
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   root=
-  release=$(uname -r)
+  release=
   digest=90f7d2017d946239c41725ae876b6e7926da5d2bc9da4c3be54497a04d112bfd
-  boot "$@"
+  run_boot "$@"
 fi

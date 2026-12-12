@@ -76,21 +76,29 @@ mv "$d/unbound" "$d/driver"
 : > "$root/modules"
 mkdir -p "$root/proc/sys/kernel/random"
 echo current > "$root/proc/sys/kernel/random/boot_id"
-if (boot --continue current) 2>/dev/null; then exit 1; fi
-: > "$root/modules"
-boot > "$root/held.log"
-grep -Fxq AUDIO_HELD=1 "$root/held.log"
-reject 'review pending'
-if (boot --continue stale) 2>/dev/null; then exit 1; fi
-[[ ! -e $dbg/load && ! -e $dbg/start && ! -e $root/run/omamobile-rango-audio.attempted ]]
+stop_test() {
+  local rc=0
+  set +e
+  (set -e; run_boot "${@:2}") > "$root/output" 2>&1
+  rc=$?
+  set -e
+  [[ $rc != 0 && $(grep -c '^AUDIO_BOOT=' "$root/output") == 1 ]]
+  grep -Fxq "AUDIO_BOOT=STOP step=$1 rc=$rc" "$root/output"
+  [[ ! -e $dbg/load && ! -e $dbg/start && ! -e $root/run/omamobile-rango-audio.attempted ]]
+}
+stop_test arguments --continue current
 sed -i "/^review_hold=/d" "$root/usr/lib/omamobile/rango-audio.limits"
-reject "invalid review flag"
+stop_test policy
+echo review_hold=0 >> "$root/usr/lib/omamobile/rango-audio.limits"
+stop_test policy
 echo review_hold=1 >> "$root/usr/lib/omamobile/rango-audio.limits"
-boot --continue current
-[[ $(grep -cx spi18-enable "$root/modules") == 1 ]]
-head -4 "$root/modules" > "$root/initial"
-[[ $(cat "$root/initial") == $'snd-soc-lga-aoc\nsnd-soc-wm-adsp\nsnd-soc-cs35l43\nspi18-enable' ]]
-[[ $(cat "$dbg/load") == google/aoc-rango.bin && $(cat "$dbg/start") == 1 ]]
-if (boot) 2>"$root/error"; then exit 1; fi
-grep -q 'already in use' "$root/error"
-echo 'ok - simulated d120 boot, old driver, EP, caps, firmware override, missing amp, repeat start'
+mv "$d/driver" "$d/unbound"
+stop_test preload
+mv "$d/unbound" "$d/driver"
+: > "$root/modules"
+(run_boot) > "$root/held.log" 2>&1
+cmp "$root/held.log" <(printf '%s\n' AUDIO_HELD=1 AUDIO_BOOT=HELD)
+stop_test policy
+stop_test arguments --continue current
+[[ $(cat "$root/modules") == $'snd-soc-lga-aoc\nsnd-soc-wm-adsp\nsnd-soc-cs35l43\nspi18-enable' ]]
+echo 'ok - silent MPU diagnostic, no continuation, boot verdicts'

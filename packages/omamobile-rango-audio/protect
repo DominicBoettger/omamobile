@@ -17,7 +17,7 @@ MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')
 DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
-PIN = '8a2531f3a7a127a6e1131238446a7f53cd10e9550a4b52707687a87fc99a6a10'
+PIN = 'cf585544b522ed9f2f6adbd1fefcaa947b6ecafa8f0bdcd267cd5c5064a083a0'
 ASSETS = {
     'cs35l43-dsp1-spk-prot.wmfw':
         '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
@@ -62,7 +62,7 @@ def staging():
     require(fs == 'tmpfs' and {'noswap', 'nodev', 'nosuid', 'noexec'} <= set(opts.split(',')))
 
 
-def inputs(bound=False):
+def inputs():
     require(FW.resolve(strict=True) == FW)
     require({p.name for p in FW.iterdir()} == set(ASSETS))
     for name, sha in ASSETS.items():
@@ -71,9 +71,7 @@ def inputs(bound=False):
     codec = MODULE / 'snd_soc_cs35l43'
     require(digest(codec / 'notes/.note.gnu.build-id') == PIN)
     require(not (codec / 'parameters/standby_test').exists())
-    require((MODULE / 'spi18_enable').exists() == bound)
-    if bound:
-        return
+    require(not (MODULE / "spi18_enable").exists())
     require((DT / 'status').read_bytes() == b'disabled\0')
 
 
@@ -187,12 +185,9 @@ if __name__ == '__main__':
         if sys.argv[1:] == ['copy']:
             staging()
             calibration()
-        elif sys.argv[1:] == ['check']:
-            inputs(bound=True)
-            require(ready())
         else:
             require(len(sys.argv) == 1)
             start()
-            print('RANGO_PROTECTION=PASS')
+            print('RANGO_PRELOAD=PASS')
     except Exception:
-        sys.exit('Rango speaker protection unavailable')
+        sys.exit('RANGO_PRELOAD=STOP')
