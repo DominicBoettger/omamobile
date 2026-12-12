@@ -232,6 +232,8 @@ Usage: extract-vendor-firmware [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
            successful run replaces this script's earlier outputs there
   -w DIR   scratch directory for the ~1 GB vendor.img (default: a temp dir in \$TMPDIR)
   -d DEV   cheetah (default), panther, raven, tegu, husky, akita, rango, kodiak or dipper
+  -p       Rango CP4A speaker DSP only, read the local vendor image or
+           read-only logical vendor device into a fresh staging directory
   -s SKU   husky: the hardware SKU (androidboot.hardware.sku), which picks the NVRAM
   -f       skip the device checks (android-info.txt board=$DEVICE, the vendor build.prop);
            dipper always requires vendor/build.prop to identify the backup as dipper
@@ -248,14 +250,15 @@ die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null || die "$1 not found ($2)"; }
 
 OUT="./out/vendor-firmware" WORK="" FORCE="" CAMERA_APEX="" DEVICE_OPT=cheetah
-SKU=""
-while getopts "o:w:c:d:s:fh" opt; do
+SKU="" SPEAKERS=""
+while getopts "o:w:c:d:s:pfh" opt; do
   case $opt in
     o) OUT=$OPTARG ;;
     d) DEVICE_OPT=$OPTARG ;;
     s) SKU=$OPTARG ;;
     c) CAMERA_APEX=$(realpath -m -- "$OPTARG") ;;
     w) WORK=$OPTARG ;;
+    p) SPEAKERS=1 ;;
     f) FORCE=1 ;;
     h) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -426,7 +429,17 @@ esac
 # The camera data flow (tools/extract-camera-data) exists for cheetah only
 [[ $DEVICE == cheetah || -z $CAMERA_APEX ]] || die "-c is cheetah's (no camera support for $DEVICE yet)"
 SRC=$(readlink -f "$1")
-if [[ $DEVICE == dipper ]]; then
+if [[ -n $SPEAKERS ]]; then
+  [[ $DEVICE == rango && -z $FORCE ]] || die "-p requires -d rango without -f"
+  manifest=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/rango-speakers.sha256
+  [[ $(sha256sum < "$manifest") == "3f83d48b1850bd19e589db5e72c8a00951dbc2e2cb3afd44c971e87ee9762b3d  -" ]] ||
+    die "wrong CP4A speaker manifest"
+  if [[ -b $SRC ]]; then
+    [[ $(blockdev --getro "$SRC") == 1 ]] || die "vendor must be read-only"
+  else
+    [[ -f $SRC ]] || die "missing vendor image"
+  fi
+elif [[ $DEVICE == dipper ]]; then
   [[ -d $SRC ]] || die "dipper SOURCE must be a local backup directory containing vendor/, modem/ and bluetooth/"
   [[ -s $SRC/vendor/build.prop ]] || die "vendor/build.prop is missing from the Dipper backup"
   dev=$(sed -n 's/^ro.product.vendor.device=//p' "$SRC/vendor/build.prop" | sed -n 1p)
@@ -467,7 +480,14 @@ resolve_out_dir OUT "$OUT" "-o resolves to /: publishing would replace this mach
 gpu_link=usr/lib/firmware/google/rgx.fw.signed
 gpu_target=../updates/google/rgx.fw.signed
 outputs=("$DEST_REL" usr/share/omamobile/sensors vendor-firmware.sha256)
-if [[ $DEVICE == rango || ( -L $OUT/$gpu_link && $(readlink -- "$OUT/$gpu_link") == "$gpu_target" ) ]]; then
+if [[ -n $SPEAKERS ]]; then
+  DEST_REL=usr/lib/firmware/cirrus/rango
+  outputs=("$DEST_REL" rango-speakers.sha256)
+  [[ $(realpath -m "$OUT/$DEST_REL") == "$OUT/$DEST_REL" ]] || die "speaker path redirected"
+  for p in "${outputs[@]}"; do
+    [[ ! -e $OUT/$p && ! -L $OUT/$p ]] || die "use a fresh speaker stage"
+  done
+elif [[ $DEVICE == rango || ( -L $OUT/$gpu_link && $(readlink -- "$OUT/$gpu_link") == "$gpu_target" ) ]]; then
   [[ $(realpath -m -- "$OUT/${gpu_link%/*}") == "$OUT/${gpu_link%/*}" ]] ||
     die "$OUT/${gpu_link%/*} resolves outside the expected staging directory"
   if [[ -e $OUT/$gpu_link || -L $OUT/$gpu_link ]]; then
@@ -558,8 +578,13 @@ fetch_vendor() {
 if [[ $DEVICE == dipper ]]; then
   get_file() { [[ -s "$SRC/$1" ]] && cp -- "$SRC/$1" "$2"; }
 else
-fetch_vendor "$SRC"
-img="$WORK/vendor.img"
+if [[ -n $SPEAKERS ]]; then
+  img=$SRC
+  [[ $(od -An -tx2 -j 1080 -N2 "$img" | tr -d ' ') == ef53 ]] || die "expected raw ext4 vendor"
+else
+  fetch_vendor "$SRC"
+  img="$WORK/vendor.img"
+fi
 if [[ "$(magic_at "$img" 0)" == ed26ff3a ]]; then
   need simg2img "install android-tools"
   say "Converting sparse vendor.img"
@@ -629,6 +654,16 @@ mkdir -p "$OUT"
 stage=$(mktemp -d "$OUT/.extract-vendor-firmware.XXXXXX")
 new="$stage/new"
 dest="$new/$DEST_REL"
+if [[ -n $SPEAKERS ]]; then
+  mkdir -p "$dest"
+  while read -r hash file; do
+    get_file "firmware/$file" "$dest/$file" || die "missing $file"
+    [[ -f $dest/$file && ! -L $dest/$file ]] || die "unexpected vendor file type"
+    chmod 0644 "$dest/$file"
+  done < "$manifest"
+  cp "$manifest" "$new/rango-speakers.sha256"
+  (cd "$dest" && sha256sum --strict -c "$new/rango-speakers.sha256") || die "speaker digest"
+else
 for entry in "${MAP[@]}"; do
   from=${entry%%|*} to=${entry#*|}
   mkdir -p "$dest/$(dirname "$to")"
@@ -761,6 +796,7 @@ if [[ $DEVICE == rango ]]; then
   mkdir -p "$new/${gpu_link%/*}"
   ln -s "$gpu_target" "$new/$gpu_link"
 fi
+fi
 # Publish: move the previous outputs aside, then the new ones into place, all
 # renames within OUTDIR, then the -c file. A failed move puts it all back.
 publishing=1
@@ -782,7 +818,11 @@ if [[ -n $CAMERA_APEX ]]; then
 fi
 publishing=""   # published: nothing below may undo it
 [[ -z $CAMERA_APEX ]] || say "Camera HAL APEX copied to $CAMERA_APEX"
-say "Staged in $OUT (checksums in $OUT/vendor-firmware.sha256)"
+if [[ -n $SPEAKERS ]]; then
+  say "Staged in $OUT (checksums in $OUT/rango-speakers.sha256)"
+else
+  say "Staged in $OUT (checksums in $OUT/vendor-firmware.sha256)"
+fi
 if [[ $DEVICE == dipper ]]; then
   echo "This is proprietary firmware from your own device image. Do not redistribute it."
 else

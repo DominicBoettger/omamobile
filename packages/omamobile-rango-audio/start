@@ -80,11 +80,8 @@ boot() {
   modprobe snd-soc-cs35l43
   expect "$codec/max_gain" "$max_gain"
   expect "$codec/max_pcm" "$max_pcm"
-  case $(property "$spi/status") in
-    disabled) modprobe spi18-enable ;;
-    okay) ;;
-    *) fail "unexpected SPI18 status" ;;
-  esac
+  expect "$spi/status" disabled
+  "$root/usr/lib/omamobile/rango-protect" || fail "protection failed"
   wait_for amps_bound 15
   offline
   (set -C; : > "$root/run/omamobile-rango-audio.attempted") || fail "already attempted"

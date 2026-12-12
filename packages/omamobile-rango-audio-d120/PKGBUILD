@@ -1,21 +1,21 @@
 # SPDX-License-Identifier: MIT
 # Card from Linux 4048391da requires the built-in AoC exports from
 # a263d3044 even though the kernel release is unchanged. Install only
-# with that core. Codec and SPI helper remain byte-identical to 0.1.0.
+# with that core. Codec from Linux 632d6f204, SPI helper unchanged.
 pkgname=omamobile-rango-audio-d120
-pkgver=0.1.3
-pkgrel=2
+pkgver=0.1.4
+pkgrel=1
 pkgdesc="Pixel 10 Pro Fold audio modules for the d120 kernel"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(GPL-2.0-only)
-depends=(kmod 'omamobile-rango-audio=0.1.1-1')
+depends=(kmod 'omamobile-rango-audio=0.1.2-1')
 options=(!strip !debug)
 _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
 source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
-  1ed97d644d79e064c3981743689eb847bf7eec1d59160be3a51b9576f61485bc
+  c7035d8bb1ce5a4ddef5b8974424b62ad37abd1abfd0b61824d1e17526bb1019
   2a7b159e41f2cd90e96dc042cf7356a56ad37e1014b2a6c7f00d490a6bfd9521
   8ade197e448ba5089047406b335fea88116cd919d808bffb7f27813ffa520a90
 )

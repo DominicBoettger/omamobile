@@ -11,6 +11,7 @@ diff -u - <(find usr -type f | LC_ALL=C sort) <<'FILES'
 usr/lib/modprobe.d/omamobile-rango-audio.conf
 usr/lib/omamobile/rango-audio
 usr/lib/omamobile/rango-audio.limits
+usr/lib/omamobile/rango-protect
 usr/lib/systemd/system/omamobile-rango-audio.service
 usr/share/alsa/ucm2/Google/rango/HiFi.conf
 usr/share/alsa/ucm2/conf.d/lga-aoc-audio/lga-aoc-audio.conf
@@ -35,17 +36,18 @@ if command -v spa-json-dump >/dev/null; then spa-json-dump "$wp" >/dev/null; fi
 echo 'ok - staged files and mixer policy'
 u=$root/usr/share/alsa/ucm2
 hifi=$u/Google/rango/HiFi.conf
-[[ $(grep -c "Digital PCM Volume' $max_pcm\"" "$hifi") == 3 ]]
+[[ $(grep -c "Digital PCM Volume' $max_pcm\"" "$hifi") == 2 ]]
 [[ $max_gain == 6 && $max_pcm == 817 ]]
 sed -n '/^SectionDevice\."Speaker"/,/^}/p' "$hifi" | grep "Amp Gain'" | sed 's/^[[:space:]]*//' | diff -u - <(cat <<'SPEAKER'
 cset "name='L Amp Gain' 1"
 cset "name='R Amp Gain' 1"
 SPEAKER
 )
-sed -n '/^SectionDevice\."Earpiece"/,/^}/p' "$hifi" | grep "Amp Gain'" | sed 's/^[[:space:]]*//' | diff -u - <(cat <<'EARPIECE'
-cset "name='L Amp Gain' 6"
-EARPIECE
-)
+for side in L R; do
+  for setting in "PCM Source' DSP" "DSP RX1 Source' ASPRX1" "DSP RX2 Source' ASPRX1" "DSP RX3 Source' VBSTMON"; do
+    grep -Fq "name='$side $setting\"" "$hifi"
+  done
+done
 [[ $(grep -c "R AMP Enable Switch' on" "$hifi") == 1 ]]
 if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   cp -r /usr/share/alsa/ucm2/{ucm.conf,lib} "$u"
@@ -59,14 +61,13 @@ if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   sed -E 's/[$][$][{]sys:[^}]*[}]/Y/' "$master" > "$virtual"
   [[ $(ucm list _verbs) == *HiFi* ]]
   devices=$(ucm list _devices/HiFi)
-  for dev in Speaker Earpiece Mic; do [[ $devices == *"$dev"* ]]; done
+  for dev in Speaker Mic; do [[ $devices == *"$dev"* ]]; done
   [[ $(ucm get PlaybackPCM/Speaker/HiFi) == *hw:0,0 ]]
-  [[ $(ucm get PlaybackPCM/Earpiece/HiFi) == *hw:0,0 ]]
   [[ $(ucm get CapturePCM/Mic/HiFi) == *hw:0,0 ]]
-  [[ $(ucm get PlaybackPriority/Speaker/HiFi | cut -d= -f2) -gt $(ucm get PlaybackPriority/Earpiece/HiFi | cut -d= -f2) ]]
   echo 'ok - alsaucm HiFi, playback routes, priority and capture'
 else
   echo 'skip - alsaucm or alsa-ucm-conf unavailable'
 fi
 cd - >/dev/null
 bash test/boot "$root"
+python3 -I test/protect

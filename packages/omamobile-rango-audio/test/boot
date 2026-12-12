@@ -38,6 +38,7 @@ echo "$max_gain" > "$codec/max_gain"
 echo "$max_pcm" > "$codec/max_pcm"
 echo fixture > "$root/lib/firmware/google/aoc-rango.bin"
 digest=$(sha256sum "$root/lib/firmware/google/aoc-rango.bin" | cut -d' ' -f1)
+printf '#!/bin/bash\necho spi18-enable >> "%s/modules"\n' "$root" > "$root/usr/lib/omamobile/rango-protect"
 modprobe() { echo "$1" >> "$root/modules"; }
 sleep() { :; }
 timeout() {

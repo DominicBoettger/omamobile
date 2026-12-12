@@ -7,6 +7,7 @@ ConditionPathExists=!/run/omamobile-rango-audio.attempted
 
 [Service]
 Type=oneshot
+LimitCORE=0
 RemainAfterExit=yes
 TimeoutStartSec=360
 ExecStart=/usr/lib/omamobile/rango-audio

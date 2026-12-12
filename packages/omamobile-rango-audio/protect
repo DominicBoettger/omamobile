@@ -1,0 +1,193 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""Prepare the local calibration only during SPI enumeration."""
+import hashlib
+import os
+from pathlib import Path
+import re
+import signal
+import stat
+import subprocess
+import sys
+import time
+
+INPUT = Path('/run/rango-dsp-input')
+FW = Path('/usr/lib/firmware/cirrus/rango')
+MOUNT = Path('/run/rango-dsp-persist')
+MODULE = Path('/sys/module')
+SPI = Path('/sys/bus/spi')
+DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
+PIN = '2204b5a51ecf1a8419663ad298148c9088c3b687ae28e3d56a11f04983ad834e'
+ASSETS = {
+    'cs35l43-dsp1-spk-prot.wmfw':
+        '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
+    'R-cs35l43-dsp1-spk-prot.wmfw':
+        '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
+    'cs35l43-dsp1-spk-prot.bin':
+        '565f9604eb64c87c6749fe6537d8f40b784b1880d97f5dbb63250ba7a51870e6',
+    'R-cs35l43-dsp1-spk-prot.bin':
+        '13a799b6288e17ef6cbc54aabcb2db85d0d4c313a6868df1b770766587294856',
+    'cs35l43-delta-3-spk-prot.bin':
+        'c0849977f835579dd2ee6ea74046d6e320043045e3dde96d4553cc31190d76f7',
+    'cs35l43-delta-4-spk-prot.bin':
+        '579f477fa8c3f652d0071f5249e2f6693859b955c2f70eed2dbd7d650e1172ae',
+}
+
+
+def require(ok):
+    if not ok:
+        raise ValueError
+
+
+def run(*args):
+    return subprocess.check_output(args, stderr=subprocess.DEVNULL, timeout=35,
+                                   stdin=subprocess.DEVNULL).decode().strip()
+
+
+def private(path, mode):
+    info = path.lstat()
+    require(info.st_uid == info.st_gid == 0 and info.st_mode == mode)
+    if stat.S_ISREG(mode):
+        require(info.st_nlink == 1)
+
+
+def digest(path):
+    with path.open('rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def staging():
+    private(INPUT, stat.S_IFDIR | 0o700)
+    fs, opts = run('findmnt', '-rn', '-o', 'FSTYPE,OPTIONS', '-M', INPUT).split()
+    require(fs == 'tmpfs' and {'noswap', 'nodev', 'nosuid', 'noexec'} <= set(opts.split(',')))
+
+
+def inputs():
+    require(FW.resolve(strict=True) == FW)
+    require({p.name for p in FW.iterdir()} == set(ASSETS))
+    for name, sha in ASSETS.items():
+        private(FW / name, stat.S_IFREG | 0o644)
+        require(digest(FW / name) == sha)
+    codec = MODULE / 'snd_soc_cs35l43'
+    require(digest(codec / 'notes/.note.gnu.build-id') == PIN)
+    require(not (codec / 'parameters/standby_test').exists())
+    require(not (MODULE / 'spi18_enable').exists())
+    require((DT / 'status').read_bytes() == b'disabled\0')
+
+
+def unmounted(dev):
+    require(stat.S_ISBLK(dev.stat().st_mode))
+    n = dev.stat().st_rdev
+    key = f'{os.major(n)}:{os.minor(n)}'
+    for pid in ('1', 'self'):
+        require(all(line.split()[2] != key for line in
+                    Path('/proc', pid, 'mountinfo').read_text().splitlines()))
+    require(run('blockdev', '--getro', dev) == '1')
+    require(run('blockdev', '--getsize64', dev) == '134217728')
+
+
+def copy_cal():
+    source = MOUNT / 'audio/speaker.cal'
+    require(stat.S_ISDIR(source.parent.lstat().st_mode))
+    st = source.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_size == 48)
+    target = INPUT / 'speaker.cal'
+    with source.open('rb') as src:
+        fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o400)
+        try:
+            require(os.sendfile(fd, src.fileno(), None, 48) == 48)
+        finally:
+            os.close(fd)
+    private(target, stat.S_IFREG | 0o400)
+    # No calibration bytes in the interpreter or command arguments.
+    require(run('sha256sum', source).split()[0] == run('sha256sum', target).split()[0])
+
+
+def calibration():
+    part, = [s for s in Path('/sys/block').glob('sd*/sd*') if (s / 'partition').exists()
+             if 'PARTNAME=persist' in (s / 'uevent').read_text().splitlines()]
+    dev = Path('/dev') / part.name
+    unmounted(dev)
+    require((part / 'dev').read_text().strip() ==
+            f'{os.major(dev.stat().st_rdev)}:{os.minor(dev.stat().st_rdev)}')
+    before = digest(dev)
+    MOUNT.mkdir(mode=0o700)
+    try:
+        run('mount', '-t', 'f2fs', '-o', 'ro,norecovery,nosuid,nodev,noexec', dev, MOUNT)
+        try:
+            src, fs, opts = run('findmnt', '-rn', '-o', 'SOURCE,FSTYPE,OPTIONS',
+                                '-M', MOUNT).split()
+            require(dev.samefile(src) and fs == 'f2fs')
+            require({'ro', 'norecovery', 'nodev', 'nosuid', 'noexec'} <= set(opts.split(',')))
+            copy_cal()
+        finally:
+            run('umount', MOUNT)
+    finally:
+        MOUNT.rmdir()
+        unmounted(dev)
+        require(digest(dev) == before)
+
+
+
+def ready():
+    for side in (0, 1):
+        node = DT / f'cs35l43@{side}'
+        matches = [d for d in (SPI / 'devices').glob('spi*')
+                   if (d / 'of_node').resolve() == node.resolve() and
+                   (d / 'driver').resolve() == (SPI / 'drivers/cs35l43').resolve()]
+        if not matches or not (matches[0] / 'protection').exists():
+            return False
+        dev, = matches
+        require((dev / 'protection').read_text() ==
+                f'fw=1820d6 version=071d01 model=323 cal=ok delta={side + 3} '
+                'halo=2 heartbeat=ok error=0 scratch=0 audio=0 global=0\n')
+    return True
+
+
+def interrupted(*args):
+    raise InterruptedError
+
+
+def start():
+    inputs()
+    INPUT.mkdir(mode=0o700)
+    try:
+        run('mount', '-t', 'tmpfs', '-o', 'size=1m,mode=0700,noswap,nodev,nosuid,noexec',
+            'tmpfs', INPUT)
+        try:
+            staging()
+            require(not any(INPUT.iterdir()))
+            # The persist mount is private. Kernel file reads use the initial namespace.
+            run('unshare', '--mount', '--propagation', 'private', '--', __file__, 'copy')
+            private(INPUT / 'speaker.cal', stat.S_IFREG | 0o400)
+            run('modprobe', 'spi18-enable')
+            for _ in range(150):
+                if ready():
+                    return
+                time.sleep(0.1)
+            raise TimeoutError
+        finally:
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGHUP, signal.SIGINT, signal.SIGTERM})
+            try:
+                (INPUT / 'speaker.cal').unlink(missing_ok=True)
+                require(not any(INPUT.iterdir()))
+            finally:
+                run('umount', INPUT)
+    finally:
+        INPUT.rmdir()
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, interrupted)
+    try:
+        if sys.argv[1:] == ['copy']:
+            staging()
+            calibration()
+        else:
+            require(len(sys.argv) == 1)
+            start()
+            print('RANGO_PROTECTION=PASS')
+    except Exception:
+        sys.exit('Rango speaker protection unavailable')

@@ -1,0 +1,73 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+import runpy
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+mod = runpy.run_path('protect')
+g = mod['start'].__globals__
+
+
+def reject(fn):
+    try:
+        fn()
+    except (ValueError, FileNotFoundError, TimeoutError, OSError):
+        return
+    raise AssertionError('accepted invalid input')
+
+
+with tempfile.TemporaryDirectory() as root:
+    root = Path(root)
+    dt = root/'dt'
+    spi = root/'spi'
+    driver = spi/'drivers/cs35l43'
+    driver.mkdir(parents=True)
+    records = []
+    for side in range(2):
+        dev = spi/'devices'/f'spi2.{side}'
+        dev.mkdir(parents=True)
+        node = dt/f'cs35l43@{side}'
+        node.mkdir(parents=True)
+        (dev/'of_node').symlink_to(node)
+        (dev/'driver').symlink_to(driver)
+        status = dev/'protection'
+        line = (f'fw=1820d6 version=071d01 model=323 cal=ok delta={side + 3} '
+                'halo=2 heartbeat=ok error=0 scratch=0 audio=0 global=0\n')
+        status.write_text(line)
+        records.append((status, line))
+    with patch.dict(g, SPI=spi, DT=dt):
+        assert mod['ready']()
+        for status, line in records:
+            for field in line.split():
+                status.write_text(line.replace(field, field+'x'))
+                reject(mod['ready'])
+            status.unlink()
+            assert not mod['ready']()
+            status.write_text(line)
+    tmp = root/'input'
+    for failure in ('mount', 'unshare', 'modprobe', 'ready', None):
+        calls = []
+
+        def run(*args):
+            calls.append(args[0])
+            if args[0] == 'unshare':
+                (tmp/'speaker.cal').write_bytes(bytes(48))
+            if args[0] == failure:
+                raise OSError
+            if args[0] == 'umount':
+                assert not list(tmp.iterdir())
+
+        with patch.dict(g, INPUT=tmp, inputs=lambda: None, staging=lambda: None,
+                        run=run, private=lambda *args: None,
+                        ready=lambda: failure != 'ready'), patch('time.sleep'):
+            if failure:
+                reject(mod['start'])
+            else:
+                mod['start']()
+            assert not tmp.exists()
+            if failure != 'mount':
+                assert calls[-1] == 'umount'
+            if failure in ('mount', 'unshare'):
+                assert 'modprobe' not in calls
+print('ok - paired status, failed staging, enumeration and teardown')
