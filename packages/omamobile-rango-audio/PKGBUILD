@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-audio
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1
+pkgrel=2
 pkgdesc="Pixel 10 Pro Fold AoC startup, CS35L43 CP4A speaker protection and WirePlumber policy"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"

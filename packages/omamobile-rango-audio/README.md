@@ -1,6 +1,6 @@
 # Rango protected media candidate
 
-Pair 0.1.2-1 with d120 0.1.4-1. Install both together and reboot.
+Pair 0.1.2-2 with d120 0.1.4-2. Install both together and reboot.
 On the host, extract the six speaker files from the stock CP4A vendor image with
 `tools/extract-vendor-firmware -d rango -p -o NEW_STAGE vendor.img`. From
 `NEW_STAGE/usr/lib/firmware/updates/cirrus/rango` verify the files against
