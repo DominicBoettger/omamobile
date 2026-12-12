@@ -217,6 +217,12 @@ class BootPrepare(unittest.TestCase):
         self.assertIn("blacklist clk_lga_gpu_pf_state", lines)
         self.assertFalse(any(line.startswith("install ") for line in lines))
 
+    def test_no_driver_options(self):
+        # The kernel series from K2 on has the released settings as its
+        # behaviour; the removed parameters must not come back here.
+        lines = MODPROBE_CONF.read_text().splitlines()
+        self.assertFalse(any(line.startswith("options ") for line in lines))
+
 
 if __name__ == "__main__":
     unittest.main()
