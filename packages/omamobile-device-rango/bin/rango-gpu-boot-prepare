@@ -7,7 +7,8 @@ rango-gpu-boot-prepare.service runs this before the display manager:
   condition  exit 0 when the automatic login session is the PowerVR one
              (omarchy-rango-auto.desktop) and no Fastboot maintenance round
              owns the boot, else 1 (the unit is skipped)
-  prepare    modprobe clk-lga-gpu-pf-state, then powervr, then wait for the
+  prepare    with the firmware (google/rgx.fw.signed) in the firmware path,
+             modprobe clk-lga-gpu-pf-state, then powervr, then wait for the
              GPU's render node
   after      ExecStopPost: falls back when the unit did not succeed (a
              timeout or a kill) and the default is still PowerVR
@@ -31,6 +32,7 @@ There is no retry in a boot and none in the next boot.
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -145,12 +147,18 @@ def fallback(reason, output=""):
 
 
 def paired_notes():
-    """The sha256 of /sys/kernel/notes that the kernel package names."""
-    for line in path(PAIR).read_text().splitlines():
-        key, _, value = line.partition("=")
-        if key.strip() == "NOTES_SHA256":
-            return value.strip()
-    return None
+    """The sha256 of /sys/kernel/notes that the kernel package names: exactly
+    one well-formed NOTES_SHA256 line, else None."""
+    values = [line.partition("=")[2] for line in path(PAIR).read_text().splitlines()
+              if line.partition("=")[0] == "NOTES_SHA256"]
+    if len(values) != 1 or not re.fullmatch(r"[0-9a-f]{64}", values[0]):
+        return None
+    return values[0]
+
+
+def firmware_present():
+    return any(path(base + "/google/rgx.fw.signed").is_file()
+               for base in ("usr/lib/firmware/updates", "usr/lib/firmware"))
 
 
 def running_notes():
@@ -199,8 +207,12 @@ def prepare():
         paired = paired_notes()
     except OSError as err:
         return fallback(f"no kernel package pair ({err.strerror})")
-    if paired is None or paired != running_notes():
+    if paired is None:
+        return fallback("the kernel package's PAIR has no single NOTES_SHA256")
+    if paired != running_notes():
         return fallback("the running kernel is not the kernel package's build")
+    if not firmware_present():
+        return fallback("no google/rgx.fw.signed in the firmware path")
     if path("sys/module/cpif").exists():
         return fallback("modem is not quiescent")
     sync_write(ATTEMPT, boot + "\n")

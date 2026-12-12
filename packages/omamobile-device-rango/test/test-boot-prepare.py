@@ -55,6 +55,8 @@ class BootPrepare(unittest.TestCase):
             (root / name).mkdir(parents=True)
         (root / "proc/sys/kernel/random/boot_id").write_text(BOOT + "\n")
         (root / "sys/kernel/notes").write_bytes(NOTES)
+        (root / "usr/lib/firmware/updates/google").mkdir(parents=True)
+        (root / "usr/lib/firmware/updates/google/rgx.fw.signed").write_text("fixture, never firmware")
         self.pair(hashlib.sha256(NOTES).hexdigest())
         for name, text in (("stub-session", SESSION), ("stub-modprobe", MODPROBE)):
             (root / name).write_text(text)
@@ -129,6 +131,29 @@ class BootPrepare(unittest.TestCase):
         self.assert_fallback(self.run_helper("prepare"), "the running kernel is not the kernel package's build")
         self.assertEqual(self.calls(), [])
 
+    def test_a_duplicate_notes_line_loads_nothing(self):
+        right, wrong = hashlib.sha256(NOTES).hexdigest(), "0" * 64
+        for first, second in ((right, wrong), (wrong, right), (right, right)):
+            with self.subTest(first=first[:4], second=second[:4]):
+                self.pair(first)
+                with (self.root / "usr/share/omamobile/linux-omamobile-laguna/PAIR").open("a") as f:
+                    f.write(f"NOTES_SHA256={second}\n")
+                self.session("powervr")
+                self.assert_fallback(self.run_helper("prepare"),
+                                     "the kernel package's PAIR has no single NOTES_SHA256")
+                self.assertEqual(self.calls(), [])
+
+    def test_missing_firmware_falls_back_before_loading(self):
+        (self.root / "usr/lib/firmware/updates/google/rgx.fw.signed").unlink()
+        self.assert_fallback(self.run_helper("prepare"), "no google/rgx.fw.signed in the firmware path")
+        self.assertEqual(self.calls(), [])
+
+    def test_firmware_in_the_base_path_is_found(self):
+        (self.root / "usr/lib/firmware/updates/google/rgx.fw.signed").unlink()
+        (self.root / "usr/lib/firmware/google").mkdir(parents=True)
+        (self.root / "usr/lib/firmware/google/rgx.fw.signed").write_text("fixture")
+        self.assertEqual(self.run_helper("prepare").returncode, 0)
+
     def test_no_kernel_package_loads_nothing(self):
         (self.root / "usr/share/omamobile/linux-omamobile-laguna/PAIR").unlink()
         self.assert_fallback(self.run_helper("prepare"), "no kernel package pair")
@@ -182,7 +207,8 @@ class BootPrepare(unittest.TestCase):
         self.assertIn("TimeoutStartSec=60", unit)
         self.assertIn("StateDirectory=rango-gpu-boot", unit)
         self.assertIn("ExecStopPost=/usr/lib/omamobile/rango-gpu-boot-prepare after", unit)
-        self.assertIn("ConditionPathExists=|/usr/lib/firmware/updates/google/rgx.fw.signed", unit)
+        # missing firmware is a fallback with a reason, not a silent skip
+        self.assertNotIn("ConditionPathExists", unit)
         self.assertNotIn("\n[Install]", unit)
 
     def test_alias_autoload_is_off_for_both_drivers(self):
