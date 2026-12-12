@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 mod = runpy.run_path('protect')
+assert mod["FW"] == Path("/usr/lib/firmware/updates/cirrus/rango")
 g = mod['start'].__globals__
 
 

@@ -12,7 +12,7 @@ import sys
 import time
 
 INPUT = Path('/run/rango-dsp-input')
-FW = Path('/usr/lib/firmware/cirrus/rango')
+FW = Path('/usr/lib/firmware/updates/cirrus/rango')
 MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')

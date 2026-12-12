@@ -481,7 +481,7 @@ gpu_link=usr/lib/firmware/google/rgx.fw.signed
 gpu_target=../updates/google/rgx.fw.signed
 outputs=("$DEST_REL" usr/share/omamobile/sensors vendor-firmware.sha256)
 if [[ -n $SPEAKERS ]]; then
-  DEST_REL=usr/lib/firmware/cirrus/rango
+  DEST_REL=usr/lib/firmware/updates/cirrus/rango
   outputs=("$DEST_REL" rango-speakers.sha256)
   [[ $(realpath -m "$OUT/$DEST_REL") == "$OUT/$DEST_REL" ]] || die "speaker path redirected"
   for p in "${outputs[@]}"; do

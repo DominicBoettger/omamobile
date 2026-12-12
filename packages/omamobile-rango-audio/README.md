@@ -1,9 +1,10 @@
 # Rango protected media candidate
 
 Pair 0.1.2-1 with d120 0.1.4-1. Install both together and reboot.
-The CP4A vendor partition must be read locally. Stage the six speaker files with
-`tools/extract-vendor-firmware -d rango -p -o NEW_STAGE SOURCE` and verify
-`rango-speakers.sha256` in the resulting usr/lib/firmware/cirrus/rango directory.
+On the host, extract the six speaker files from the stock CP4A vendor image with
+`tools/extract-vendor-firmware -d rango -p -o NEW_STAGE vendor.img`. From
+`NEW_STAGE/usr/lib/firmware/updates/cirrus/rango` verify the files against
+`NEW_STAGE/rango-speakers.sha256` using an absolute manifest path.
 Only those six files go into the corresponding firmware directory. No package
 owns them. Neither the files nor the device calibration can be redistributed.
 
