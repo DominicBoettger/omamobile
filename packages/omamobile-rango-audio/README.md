@@ -1,6 +1,6 @@
 # Rango silent MPU diagnostic
 
-Pair 0.1.2-8 with d120 0.1.4-8. Install both together and reboot.
+Pair 0.1.2-9 with d120 0.1.4-9. Install both together and reboot.
 On the host, extract the six speaker files from the stock CP4A vendor image with
 `tools/extract-vendor-firmware -d rango -p -o NEW_STAGE vendor.img`. From
 `NEW_STAGE/usr/lib/firmware/updates/cirrus/rango` verify the files against
@@ -14,7 +14,7 @@ and removes it before reporting AUDIO_BOOT=HELD. Any detected failure
 reports AUDIO_BOOT=STOP. A killed or missing service without a final
 verdict requires HOLD. There is no AoC start or continuation path.
 
-Codec a991df1a9 leaves interrupts masked and registers no audio
+Codec 5a921734b leaves interrupts masked and registers no audio
 component. Observe both sides at rom, tuned, locked, started, cal and
 ref. The interval from started to cal also includes prevention of
 hibernation and a 100 ms delay. Never use these packages for playback.
@@ -40,3 +40,12 @@ core control, HALO state, ERROR and scratch. A zero header after five
 reads is recorded without following a pointer or acknowledging a fault.
 These sequential samples affect timing. No BOOT_PC control is known.
 Keep the device held regardless of the values.
+
+Release 9 adds a halo-clock record immediately after the locked and
+started VIO pairs, before the started EVLOG poll. Seven sequential
+uncached reads report REFCLK_INPUT, IRQ1_STS_2, DSP1_CLOCK_FREQ,
+PWRMGT_CTL (MEM_RDY bit 1), GLOBAL_SAMPLE_RATE, CCM_CORE_CONTROL and
+HALO_STATE. Compare the raw values on each side. The FORCE request
+(bit 16 of REFCLK_INPUT) alone cannot establish clock lock. The added
+reads take time. A read failure stops the diagnostic. No values enable
+audio or cause a clock change.
