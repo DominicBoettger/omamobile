@@ -2,3 +2,4 @@
 # Protection candidate. No gain increase. Keep media at gain 1.
 max_gain=6
 max_pcm=817
+review_hold=1

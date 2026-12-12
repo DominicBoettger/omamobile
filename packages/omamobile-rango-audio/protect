@@ -17,7 +17,7 @@ MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')
 DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
-PIN = '0a36f618ffc001cddb80e364504e43c9a7e815202857fd6e773e4836b3bfaff6'
+PIN = '8a2531f3a7a127a6e1131238446a7f53cd10e9550a4b52707687a87fc99a6a10'
 ASSETS = {
     'cs35l43-dsp1-spk-prot.wmfw':
         '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
@@ -62,7 +62,7 @@ def staging():
     require(fs == 'tmpfs' and {'noswap', 'nodev', 'nosuid', 'noexec'} <= set(opts.split(',')))
 
 
-def inputs():
+def inputs(bound=False):
     require(FW.resolve(strict=True) == FW)
     require({p.name for p in FW.iterdir()} == set(ASSETS))
     for name, sha in ASSETS.items():
@@ -71,7 +71,9 @@ def inputs():
     codec = MODULE / 'snd_soc_cs35l43'
     require(digest(codec / 'notes/.note.gnu.build-id') == PIN)
     require(not (codec / 'parameters/standby_test').exists())
-    require(not (MODULE / 'spi18_enable').exists())
+    require((MODULE / 'spi18_enable').exists() == bound)
+    if bound:
+        return
     require((DT / 'status').read_bytes() == b'disabled\0')
 
 
@@ -139,8 +141,8 @@ def ready():
             return False
         dev, = matches
         require((dev / 'protection').read_text() ==
-                f'fw=1820d6 version=071d01 model=323 cal=ok delta={side + 3} '
-                'media=validated halo=2 error=0 scratch=0 audio=0 global=0\n')
+                f'fw=1820d6 version=071d01 model=323 cal=written delta={side + 3} '
+                'media=validated booted=1 running=1 playing=0\n')
     return True
 
 
@@ -185,6 +187,9 @@ if __name__ == '__main__':
         if sys.argv[1:] == ['copy']:
             staging()
             calibration()
+        elif sys.argv[1:] == ['check']:
+            inputs(bound=True)
+            require(ready())
         else:
             require(len(sys.argv) == 1)
             start()

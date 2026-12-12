@@ -4,6 +4,7 @@ Description=Start Rango AoC audio after both CS35L43 amplifiers bind
 Requires=sys-kernel-debug.mount
 After=sys-kernel-debug.mount systemd-modules-load.service systemd-udevd.service local-fs.target omamobile-bt-coex.service
 ConditionPathExists=!/run/omamobile-rango-audio.attempted
+ConditionPathExists=!/run/omamobile-rango-audio.held
 
 [Service]
 Type=oneshot
