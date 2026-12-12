@@ -33,14 +33,14 @@ with tempfile.TemporaryDirectory() as root:
         (dev/'of_node').symlink_to(node)
         (dev/'driver').symlink_to(driver)
         status = dev/'protection'
-        line = ('fw=1820d6 version=071d01 model=323 pm=compared '
-                'booted=1 running=0 playing=0\n')
+        line = (f'fw=1820d6 version=071d01 model=323 cal=written delta={side + 3} '
+                'media=validated booted=1 running=1 playing=0\n')
         status.write_text(line)
         records.append((status, line))
     with patch.dict(g, SPI=spi, DT=dt):
         for status, line in records:
             for stale in ("media=applied halo=2", "halo=2 heartbeat=ok"):
-                status.write_text(line.replace("pm=compared booted=1", stale))
+                status.write_text(line.replace("media=validated booted=1", stale))
                 reject(mod["ready"])
             status.write_text(line)
     with patch.dict(g, SPI=spi, DT=dt):
