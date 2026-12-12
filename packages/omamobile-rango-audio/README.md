@@ -48,15 +48,17 @@ only so a kernel update cannot silently inherit mismatched modules.
 
 The build reads `limits` once for both the module options and UCM levels.
 Media uses gain 1, receiver uses the ceiling (6), both use PCM 817.
-For unattended tests build with max_gain=1 in a separate source copy,
-so even restored routes and the receiver are limited to gain 1. Restrict
+For a hard gain-1 ceiling use the signed 0.1.0rc3-1 and d120 0.1.3-1
+pair built from 05921b62. The daily build tests require ceiling 6.
+For the daily quiet check, verify the live speaker gain of 1. Restrict
 playback to the approved short peak −20 dBFS test signal and suppress
 other streams in the executor's test session. The hardware cap alone
 does not limit program material to −20 dBFS.
 
 HiFi selects Speaker over Earpiece on the same stereo PCM. The receiver
 listens to slot 0 only. Mic uses mask 7. WirePlumber uses software volume,
-48 kHz S16LE and four 10 ms periods. The session priorities target a
+48 kHz S16LE, eight 10 ms periods for playback and four for capture.
+The session priorities target a
 fresh session. Explicit user choices and saved defaults can override them.
 
 ## Executor handoff
