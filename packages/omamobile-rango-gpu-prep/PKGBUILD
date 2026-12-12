@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-gpu-prep
 pkgver=0.1.0
-pkgrel=8
+pkgrel=9
 pkgdesc='Prepare the pinned PowerVR drivers on guarded Rango d120 (by hand, or at boot when PowerVR is the default)'
 arch=(aarch64)
 url='https://github.com/freesilicon/omamobile'
 license=(MIT GPL-2.0-only)
-depends=(python kmod systemd util-linux omamobile-device-rango omamobile-rango-autologin 'omamobile-rango-fastboot-native=0.1.1-12')
+depends=(python kmod systemd util-linux omamobile-device-rango omamobile-rango-autologin 'omamobile-rango-fastboot-native=0.1.1-13')
 options=(!strip !debug)
 
 # The PFSM module comes from the linux-omamobile tag

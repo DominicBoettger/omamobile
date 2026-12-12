@@ -100,6 +100,10 @@ the lga-aoc core API (boot.img 4c490743, /sys/kernel/notes dbcef477...;
 release unchanged), and omamobile-rango-fastboot-native 0.1.1-12, which
 pairs that kernel (helper 0436f7da...). Only pkgrel, the kernel notes pin,
 the helper pin and its version differ from 0.1.0-7.
+Building (0.1.0-9): 0.1.0-8 for omamobile-rango-fastboot-native 0.1.1-13,
+which pairs only that kernel and takes the runtime watchdog off itself
+(helper 60d60103...). Only pkgrel, the helper pin and its version differ
+from 0.1.0-8.
 
 Boot preparation (0.1.0-4)
 --------------------------
