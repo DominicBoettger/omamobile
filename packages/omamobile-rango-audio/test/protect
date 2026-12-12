@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as root:
         (dev/'of_node').symlink_to(node)
         (dev/'driver').symlink_to(driver)
         status = dev/'protection'
-        line = (f'fw=1820d6 version=071d01 model=323 cal=written delta={side + 3} '
+        line = (f'fw=1820d6 version=071d01 model=323 cal=verified delta={side + 3} '
                 'media=validated booted=1 running=1 playing=0\n')
         status.write_text(line)
         records.append((status, line))
@@ -46,6 +46,8 @@ with tempfile.TemporaryDirectory() as root:
     with patch.dict(g, SPI=spi, DT=dt):
         assert mod['ready']()
         for status, line in records:
+            status.write_text(line.replace("cal=verified", "cal=written"))
+            reject(mod["ready"])
             for field in line.split():
                 status.write_text(line.replace(field, field+'x'))
                 reject(mod['ready'])

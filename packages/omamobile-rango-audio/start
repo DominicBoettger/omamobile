@@ -40,6 +40,10 @@ wait_for() {
 }
 
 offline() {
+  local path
+  for path in "$root/proc/asound/lgaaocaudio" "$root/run/omamobile-rango-audio.attempted"; do
+    [[ ! -e $path && ! -L $path ]] || fail "unexpected activation"
+  done
   [[ $(head -1 "$dbg/services") == offline ]] || fail "AoC already in use"
   grep -q '^gsa_aoc_state: 0 (inactive)$' "$dbg/info" || fail "GSA not inactive"
 }
@@ -53,7 +57,7 @@ boot() {
   step=policy
   local review_hold=
   source "$root/usr/lib/omamobile/rango-audio.limits"
-  [[ $review_hold == 1 ]] || fail "invalid review flag"
+  [[ $review_hold == 1 && $max_gain == 6 && $max_pcm == 817 ]] || fail "invalid review flag"
   local held=$root/run/omamobile-rango-audio.held id
   [[ ! -e $held && ! -L $held ]] || fail "review pending"
   step=board
@@ -80,14 +84,14 @@ boot() {
   expect "$codec/max_gain" "$max_gain"
   expect "$codec/max_pcm" "$max_pcm"
   step=preload
+  offline
   expect "$spi/status" disabled
   "$root/usr/lib/omamobile/rango-protect" || fail "preload failed"
   wait_for amps_bound 15
   step=hold
   offline
-  [[ ! -e $root/proc/asound/lgaaocaudio ]] || fail "unexpected card"
   id=$(cat "$root/proc/sys/kernel/random/boot_id") || fail "boot id unavailable"
-  [[ -n $id && ! -e $root/run/omamobile-rango-audio.attempted ]] || fail "invalid hold"
+  [[ -n $id ]] || fail "invalid hold"
   (umask 077; set -C; echo "$id" > "$held") || fail "hold failed"
   echo AUDIO_HELD=1
 }

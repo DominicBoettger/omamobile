@@ -87,6 +87,19 @@ stop_test() {
   [[ ! -e $dbg/load && ! -e $dbg/start && ! -e $root/run/omamobile-rango-audio.attempted ]]
 }
 stop_test arguments --continue current
+mkdir -p "$root/proc/asound/lgaaocaudio"
+stop_test board
+rmdir "$root/proc/asound/lgaaocaudio"
+ln -s missing "$root/run/omamobile-rango-audio.attempted"
+stop_test board
+unlink "$root/run/omamobile-rango-audio.attempted"
+echo 'services: 4' > "$dbg/services"
+stop_test board
+echo offline > "$dbg/services"
+echo 'gsa_aoc_state: 3 (active)' > "$dbg/info"
+stop_test board
+echo 'gsa_aoc_state: 0 (inactive)' > "$dbg/info"
+[[ ! -s $root/modules ]]
 sed -i "/^review_hold=/d" "$root/usr/lib/omamobile/rango-audio.limits"
 stop_test policy
 echo review_hold=0 >> "$root/usr/lib/omamobile/rango-audio.limits"
@@ -95,10 +108,30 @@ echo review_hold=1 >> "$root/usr/lib/omamobile/rango-audio.limits"
 mv "$d/driver" "$d/unbound"
 stop_test preload
 mv "$d/unbound" "$d/driver"
+modprobe() {
+  if [[ $1 == snd-soc-cs35l43 ]]; then echo online > "$dbg/services"; fi
+}
+stop_test preload
+echo offline > "$dbg/services"
+modprobe() {
+  if [[ $1 == snd-soc-cs35l43 ]]; then mkdir "$root/proc/asound/lgaaocaudio"; fi
+}
+stop_test preload
+rmdir "$root/proc/asound/lgaaocaudio"
+modprobe() { echo "$1" >> "$root/modules"; }
+# Change the state between enumeration and marking the held boot.
+(
+  amps_bound() { echo online > "$dbg/services"; }
+  stop_test hold
+  echo offline > "$dbg/services"
+  amps_bound() { mkdir "$root/proc/asound/lgaaocaudio"; }
+  stop_test hold
+  rmdir "$root/proc/asound/lgaaocaudio"
+)
 : > "$root/modules"
 (run_boot) > "$root/held.log" 2>&1
 cmp "$root/held.log" <(printf '%s\n' AUDIO_HELD=1 AUDIO_BOOT=HELD)
 stop_test policy
 stop_test arguments --continue current
 [[ $(cat "$root/modules") == $'snd-soc-lga-aoc\nsnd-soc-wm-adsp\nsnd-soc-cs35l43\nspi18-enable' ]]
-echo 'ok - silent MPU diagnostic, no continuation, boot verdicts'
+echo 'ok - held protection preload, no continuation, boot verdicts'

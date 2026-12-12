@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 [Unit]
-Description=Record Rango codec MPU phases with AoC held offline
+Description=Verify Rango speaker DSP preload with AoC held offline
 Requires=sys-kernel-debug.mount
 After=sys-kernel-debug.mount systemd-modules-load.service systemd-udevd.service local-fs.target omamobile-bt-coex.service
 ConditionPathExists=!/run/omamobile-rango-audio.attempted

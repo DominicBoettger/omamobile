@@ -17,7 +17,7 @@ MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')
 DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
-PIN = '5631f3602db8ebaf15c35ad848d5227667d4d4dd4a788e0e408bcba48942c517'
+PIN = 'd02efade78d0a666983e39a4d70ce80225c89f8ec7752e0512305f4b7eb4ddf0'
 ASSETS = {
     'cs35l43-dsp1-spk-prot.wmfw':
         '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
@@ -139,7 +139,7 @@ def ready():
             return False
         dev, = matches
         require((dev / 'protection').read_text() ==
-                f'fw=1820d6 version=071d01 model=323 cal=written delta={side + 3} '
+                f'fw=1820d6 version=071d01 model=323 cal=verified delta={side + 3} '
                 'media=validated booted=1 running=1 playing=0\n')
     return True
 

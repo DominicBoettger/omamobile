@@ -1,6 +1,6 @@
-# Rango silent PM diagnostic
+# Rango silent protection preload candidate
 
-Pair 0.1.2-13 with d120 0.1.4-13. Install both together and reboot.
+Pair 0.1.2-14 with d120 0.1.4-14 for offline review only.
 On the host, extract the six speaker files from the stock CP4A vendor image with
 `tools/extract-vendor-firmware -d rango -p -o NEW_STAGE vendor.img`. From
 `NEW_STAGE/usr/lib/firmware/updates/cirrus/rango` verify the files against
@@ -14,15 +14,16 @@ and removes it before reporting AUDIO_BOOT=HELD. Any detected failure
 reports AUDIO_BOOT=STOP. A killed or missing service without a final
 verdict requires HOLD. There is no AoC start or continuation path.
 
-Codec 954b3ea26 compares 20360 raw packed PM bytes per codec after
-MEM_RDY and before starting that core. The only new start condition versus
-v12 is CCM cache 0x80 and live 0 at lock. The HALO start operations use
-the same cached CCM as ROM stop. Inspect both requested words, the
-completion count and the live CCM after enable on each codec. MPU remains masked. EINT1 bit
-31 alone is acknowledged. All three banks are masked again at hold.
-No IRQ action, component, card or PCM is registered. Limits stay at 6/817.
+Codec 39ce4cab3 uses normal fault handling and registers its ASoC
+component. Interrupt sources stay masked until the handler is installed.
+The test service holds the AoC offline, checks for an absent sound card
+before and after probe, and accepts no continuation argument. Limits
+remain at gain 6 and PCM 817. The test must end on HOLD even on success.
 
-Require both pm-compare records with match=1 first=-1 rc=0 and inspect
-the start and REF samples for faults. OBSERVED and HELD only describe
-execution. Always stop, including on clean traces. Return to 0.1.1-1
-and d120 0.1.3-2 together with a normal reboot.
+Each side independently verifies its program, starts using the cached
+ROM control word, checks live CCM and fault status, and compares its own
+CAL_R_SEL after writing and again after restoring SPI and REF.
+Only success is reported. The calibration values stay private.
+A separate CP4A review must check both started and ref samples for the
+event buffer and RAM initialization count. Neither verified calibration
+nor a quiet preload demonstrates protection under speaker load.
