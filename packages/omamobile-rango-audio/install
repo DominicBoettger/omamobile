@@ -11,6 +11,7 @@ share=$root/usr/share
 install -Dm755 start "$lib/omamobile/rango-audio"
 install -Dm644 limits "$lib/omamobile/rango-audio.limits"
 install -Dm644 rango-audio.service "$lib/systemd/system/omamobile-rango-audio.service"
+install -Dm644 pipewire.conf "$share/pipewire/pipewire.conf.d/52-omamobile-rango.conf"
 install -Dm644 wireplumber.conf "$share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf"
 install -d "$lib/modprobe.d"
 echo "options snd-soc-cs35l43 max_gain=$max_gain max_pcm=$max_pcm" > "$lib/modprobe.d/omamobile-rango-audio.conf"

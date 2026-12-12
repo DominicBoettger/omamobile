@@ -14,16 +14,22 @@ usr/lib/omamobile/rango-audio.limits
 usr/lib/systemd/system/omamobile-rango-audio.service
 usr/share/alsa/ucm2/Google/rango/HiFi.conf
 usr/share/alsa/ucm2/conf.d/lga-aoc-audio/lga-aoc-audio.conf
+usr/share/pipewire/pipewire.conf.d/52-omamobile-rango.conf
 usr/share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf
 FILES
 [[ -x usr/lib/omamobile/rango-audio ]]
 source usr/lib/omamobile/rango-audio.limits
 grep -Fxq "options snd-soc-cs35l43 max_gain=$max_gain max_pcm=$max_pcm" usr/lib/modprobe.d/*.conf
+pw=usr/share/pipewire/pipewire.conf.d/52-omamobile-rango.conf
+grep -Fxq "    default.clock.quantum-limit = 1024" "$pw"
+grep -Fxq "    default.clock.rate = 48000" "$pw"
+grep -Fq "0 clock.force-rate 48000" "$pw"
+if command -v spa-json-dump >/dev/null; then spa-json-dump "$pw" >/dev/null; fi
 wp=usr/share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf
 grep -q 'api.alsa.soft-mixer = true' "$wp"
 [[ $(grep -c "api.alsa.headroom" "$wp") == 1 ]]
 grep -Fxq "        api.alsa.headroom = 960" "$wp"
-grep -Fxq "        api.alsa.period-num = 6" "$wp"
+grep -Fxq "        api.alsa.period-num = 8" "$wp"
 grep -Fxq "        api.alsa.period-num = 4" "$wp"
 if command -v spa-json-dump >/dev/null; then spa-json-dump "$wp" >/dev/null; fi
 echo 'ok - staged files and mixer policy'

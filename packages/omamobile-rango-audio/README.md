@@ -79,25 +79,23 @@ fresh session. Explicit user choices and saved defaults can override them.
    firmware setup through the executor's approved rollback. Do not
    unload the running stack or restart AoC. Confirm the prior baseline.
 
-## Quiet rc2 playback timing
+## Quiet rc3 playback timing
 
-The Rango client policy adds 960 frames of playback headroom and uses
-six 480-frame periods at 48 kHz. This is our own choice for PipeWire
-1.6.12. The reference geometry is four periods of 480 frames. Capture
-keeps that geometry. Keep timer scheduling, no start delay, write
-access and the ordinary ALSA underrun stop threshold. An extra start
-still fails the playback test.
+We chose eight 480-frame playback periods and 960 frames of headroom
+for Rango. Capture keeps the reference geometry of four periods.
+The playback buffer occupies 15,360 bytes of the 16,384-byte EP1 ring.
+At a 1,024-frame quantum the initial silence and first write need
+2 × 1,024 + 960 = 3,008 frames. This leaves 832 frames free. The old
+six-period buffer was 128 frames short in this scenario.
 
-With a 480-frame graph quantum, SPA queues 1,440 silent frames and
-the first 480-frame write before start. This gives 1,920 frames
-(40 ms), twice the previous initial fill and 20 ms more latency.
-A four-period buffer with the same headroom could lose part of a write.
-The six-period buffer fits inside the 4,096-frame EP1 ring.
+This package sets daemon-wide policy on Rango. Every client shares
+a maximum quantum of 1,024 frames (21.33 ms at 48 kHz). Smaller
+quanta remain possible. A 32 kHz graph could require 1,536 device
+frames per quantum. To avoid that conversion we set the default and
+allowed rate to 48 kHz and run pw-metadata at daemon startup to set
+clock.force-rate on the settings object. This metadata is mutable.
+Check the active rate and quantum before accepting a test result.
 
-The EP1 SPA event model with the six-period override returned zero
-underruns, short reads and lost writes across 640 cases. Minimum
-remaining fill was 960 frames (20 ms), twice the nominal 10 ms pointer
-tick. In 320 stress cases with 3 ms graph time and 3 ms jitter the
-minimum fell to 624 frames (13 ms), with zero failures. These are
-model results. Check the actual sink properties, trigger pair, both
-amplifiers, loopback and restored volume on hardware before acceptance.
+Use with d120 0.1.2 and its deferred EP1 writes. Keep the gain cap at
+1 and the digital PCM cap at 817. Verify startup, both amplifiers,
+mic loopback and restored volume on hardware before acceptance.
