@@ -1,0 +1,249 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MIT
+"""Load the Rango GPU drivers at boot when the default session is PowerVR.
+
+rango-gpu-boot-prepare.service runs this before the display manager:
+
+  condition  exit 0 when the automatic login session is the PowerVR one
+             (omarchy-rango-auto.desktop) and no Fastboot maintenance round
+             owns the boot, else 1 (the unit is skipped)
+  prepare    modprobe clk-lga-gpu-pf-state, then powervr, then wait for the
+             GPU's render node
+  after      ExecStopPost: falls back when the unit did not succeed (a
+             timeout or a kill) and the default is still PowerVR
+
+The drivers come from the kernel package (linux-omamobile-laguna), which
+also installs PAIR: the kernel build its modules belong to. Kernel builds
+of one release share the module directory, so prepare loads nothing unless
+the running kernel is that build (the sha256 of /sys/kernel/notes).
+
+prepare writes and syncs an attempt marker with this boot's ID before the
+first modprobe and removes it after. A marker left by another boot means
+that boot died while loading; then there is no attempt.
+
+Fallback, once and persistent: the automatic login switches to the software
+session (rango-session-default software) until someone selects PowerVR
+again, last-failure records why, the journal gets
+RANGO_GPU_BOOT_PREPARE=fallback, and the unit fails (visible in systemctl).
+There is no retry in a boot and none in the next boot.
+"""
+
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+ROOT = Path(os.environ.get("RANGO_GPU_BOOT_ROOT", "/"))  # tests use a fake root
+MODPROBE = os.environ.get("RANGO_GPU_MODPROBE", "/usr/bin/modprobe")
+SESSION = os.environ.get("RANGO_SESSION_DEFAULT", "/usr/bin/rango-session-default")
+POWERVR = "omarchy-rango-auto.desktop"
+STATE = "var/lib/rango-gpu-boot"  # the unit's StateDirectory
+ATTEMPT = STATE + "/attempt"
+FAILURE = STATE + "/last-failure"
+RESULT = "run/rango-gpu-boot/result"
+PAIR = "usr/share/omamobile/linux-omamobile-laguna/PAIR"
+GPU = "sys/bus/platform/devices/34f00000.gpu"
+CLOCK = "sys/bus/platform/devices/34813000.clock-controller"
+GPU_DRIVER = "sys/bus/platform/drivers/powervr"
+CLOCK_DRIVER = "sys/bus/platform/drivers/google-lga-gpu-pf-state"
+RENDER_WAIT = 3.0  # seconds for udev to publish the render node
+
+
+def path(name):
+    return ROOT / name
+
+
+def say(text):
+    print(f"RANGO_GPU_BOOT_PREPARE={text}", flush=True)
+
+
+def boot_id():
+    return path("proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def session_env():
+    env = dict(os.environ)
+    if str(ROOT) != "/":
+        env["RANGO_SESSION_ROOT"] = str(ROOT)
+    return env
+
+
+def default_session():
+    try:
+        out = subprocess.run([SESSION, "status"], capture_output=True, text=True,
+                             env=session_env(), timeout=10)
+    except OSError:
+        return ""
+    prefix = "Automatic login session: "
+    line = out.stdout.strip()
+    return line[len(prefix):] if line.startswith(prefix) else ""
+
+
+def sync_dir(folder):
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sync_write(name, text):
+    file = path(name)
+    tmp = file.with_name(file.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, text.encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    os.replace(tmp, file)
+    sync_dir(file.parent)
+
+
+def remove(name):
+    file = path(name)
+    try:
+        file.unlink()
+    except FileNotFoundError:
+        return
+    sync_dir(file.parent)
+
+
+def record_result(text):
+    file = path(RESULT)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text(text + "\n")
+
+
+def fallback(reason, output=""):
+    """Software default until someone selects PowerVR again; exit 1."""
+    try:
+        switched = subprocess.run([SESSION, "software"], capture_output=True,
+                                  env=session_env(), timeout=10).returncode == 0
+    except OSError:
+        switched = False
+    try:
+        boot = boot_id()
+    except OSError:
+        boot = "unknown"
+    tail = "\n".join(output.strip().splitlines()[-20:])
+    record = (f"boot_id={boot}\ntime={time.strftime('%Y-%m-%dT%H:%M:%S%z')}\n"
+              f"reason={reason}\nsoftware_default={'set' if switched else 'FAILED'}\n")
+    if tail:
+        record += "output:\n" + tail + "\n"
+    try:
+        if path(STATE).is_dir():
+            sync_write(FAILURE, record)
+        remove(ATTEMPT)
+    except OSError as err:
+        say(f"fallback-record-failed {err}")
+    record_result(f"result=fallback reason={reason}")
+    say(f"fallback reason={reason} software_default={'set' if switched else 'FAILED'}")
+    return 1
+
+
+def paired_notes():
+    """The sha256 of /sys/kernel/notes that the kernel package names."""
+    for line in path(PAIR).read_text().splitlines():
+        key, _, value = line.partition("=")
+        if key.strip() == "NOTES_SHA256":
+            return value.strip()
+    return None
+
+
+def running_notes():
+    return hashlib.sha256(path("sys/kernel/notes").read_bytes()).hexdigest()
+
+
+def driver(device):
+    link = path(device) / "driver"
+    return link.resolve() if link.is_symlink() else None
+
+
+def render_node():
+    for node in sorted(path("sys/class/drm").glob("renderD*")):
+        if (node / "device").resolve() == path(GPU).resolve():
+            return "/dev/dri/" + node.name
+    return None
+
+
+def modprobe(name):
+    done = subprocess.run([MODPROBE, name], capture_output=True, text=True, timeout=30)
+    return done.returncode, done.stdout + done.stderr
+
+
+def condition():
+    session = default_session()
+    if session != POWERVR:
+        say(f"skipped default={session or 'unknown'}")
+        return 1
+    if path("run/rango-fastboot-native/root.json").exists():
+        say("skipped fastboot-maintenance")
+        return 1
+    return 0
+
+
+def prepare():
+    boot = boot_id()
+    try:
+        earlier = path(ATTEMPT).read_text().strip()
+    except FileNotFoundError:
+        earlier = None
+    if earlier is not None:
+        if earlier == boot:
+            return fallback("second attempt in the same boot")
+        return fallback(f"interrupted earlier attempt boot_id={earlier}")
+    try:
+        paired = paired_notes()
+    except OSError as err:
+        return fallback(f"no kernel package pair ({err.strerror})")
+    if paired is None or paired != running_notes():
+        return fallback("the running kernel is not the kernel package's build")
+    if path("sys/module/cpif").exists():
+        return fallback("modem is not quiescent")
+    sync_write(ATTEMPT, boot + "\n")
+    rc, output = modprobe("clk-lga-gpu-pf-state")
+    if rc != 0:
+        return fallback(f"modprobe clk-lga-gpu-pf-state exit {rc}", output)
+    if driver(CLOCK) != path(CLOCK_DRIVER).resolve():
+        return fallback("the PFSM clock provider did not bind", output)
+    rc, more = modprobe("powervr")
+    output += more
+    if rc != 0:
+        return fallback(f"modprobe powervr exit {rc}", output)
+    deadline = time.monotonic() + RENDER_WAIT
+    render = None
+    while True:
+        if driver(GPU) == path(GPU_DRIVER).resolve():
+            render = render_node()
+        if render or time.monotonic() >= deadline:
+            break
+        time.sleep(0.1)
+    if render is None:
+        return fallback("PowerVR registered no render node", output)
+    remove(ATTEMPT)
+    record_result(f"result=ok render={render}")
+    say("ok")
+    return 0
+
+
+def after():
+    if os.environ.get("SERVICE_RESULT", "success") == "success":
+        return 0
+    if default_session() != POWERVR:
+        return 0  # prepare's own fallback already ran
+    return fallback(f"unit result {os.environ['SERVICE_RESULT']}")
+
+
+def main():
+    actions = {"condition": condition, "prepare": prepare, "after": after}
+    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+        print("usage: rango-gpu-boot-prepare condition|prepare|after", file=sys.stderr)
+        return 2
+    return actions[sys.argv[1]]()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

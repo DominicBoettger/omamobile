@@ -1,23 +1,27 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-device-rango
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=3
-pkgdesc="Omamobile support for the Google Pixel 10 Pro Fold (rango): dual-panel Hyprland session, Hall/lid state helper, PowerVR GPU firmware bind fallback, and kernel module autoloading"
+pkgrel=4
+pkgdesc="Omamobile support for the Google Pixel 10 Pro Fold (rango): dual-panel Hyprland session, Hall/lid state helper, PowerVR GPU loading at boot with a software fallback, and kernel module autoloading"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
 backup=(etc/pacman.d/omamobile-mirrorlist)
-depends=(bash python systemd omamobile-keyring)
+depends=(bash kmod python systemd omamobile-keyring)
 optdepends=(
   'bluez-utils: btmgmt tool for bootloader Bluetooth address provisioning'
   'chromium: default Wayland web browser for agent OAuth and web apps'
   'omamobile-modem-sit: IMS telephony and cellular data after the modem is started'
+  'omamobile-rango-autologin: rango-session-default, which the GPU boot unit reads and falls back with'
 )
 # This device package's modem path is manual and guarded: no modem boot target
 # is enabled here. The SIT policy adds only the service dependency/ONLINE gate
 # and safe AoC card selection; external BT/USB sink selection remains explicit.
 provides=(omamobile-device omamobile-modem-policy omamobile-sitd-policy)
-conflicts=(omamobile-device)
+# The boot unit and its helper replace omamobile-rango-gpu-prep's (same unit
+# name); the GPU drivers come from the kernel package.
+conflicts=(omamobile-device omamobile-rango-gpu-prep)
+replaces=(omamobile-rango-gpu-prep)
 
 package() {
   "$startdir/install" "$pkgdir"

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Load the Rango GPU drivers when the default session is PowerVR
+After=basic.target systemd-udevd.service
+Before=display-manager.service omamobile-modem.service
+# The firmware the driver requests (google/rgx.fw.signed), in either place
+# the kernel searches and tools/extract-vendor-firmware writes.
+ConditionPathExists=|/usr/lib/firmware/updates/google/rgx.fw.signed
+ConditionPathExists=|/usr/lib/firmware/google/rgx.fw.signed
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StateDirectory=rango-gpu-boot
+StateDirectoryMode=0700
+ExecCondition=/usr/lib/omamobile/rango-gpu-boot-prepare condition
+ExecStart=/usr/lib/omamobile/rango-gpu-boot-prepare prepare
+ExecStopPost=/usr/lib/omamobile/rango-gpu-boot-prepare after
+# SDDM waits for this unit; never long.
+TimeoutStartSec=60
+TimeoutStopSec=30
+
+# No [Install] section: the package's graphical.target.wants link pulls the
+# unit in, so systemctl is-enabled reports "static". Remove the package to
+# remove the unit.

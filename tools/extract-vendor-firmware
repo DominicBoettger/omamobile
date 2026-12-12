@@ -462,8 +462,8 @@ source "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")/lib/out-dir.sh" ||
 resolve_out_dir OUT "$OUT" "-o resolves to /: publishing would replace this machine's own directories" || exit 1
 [[ -z $CAMERA_APEX || ( -d $(dirname -- "$CAMERA_APEX") && ! -d $CAMERA_APEX ) ]] ||
   die "-c needs a file name in an existing directory: $CAMERA_APEX"
-# Kernel firmware lookup searches updates/. Rango's powervr-bind.service
-# also checks the literal path /lib/firmware/google/rgx.fw.signed.
+# Kernel firmware lookup searches updates/. Rango's rango-gpu-boot-prepare.service
+# also accepts the literal path /usr/lib/firmware/google/rgx.fw.signed.
 gpu_link=usr/lib/firmware/google/rgx.fw.signed
 gpu_target=../updates/google/rgx.fw.signed
 outputs=("$DEST_REL" usr/share/omamobile/sensors vendor-firmware.sha256)

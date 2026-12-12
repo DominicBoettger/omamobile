@@ -635,7 +635,15 @@ done
 [[ -f "$tmp/stage/usr/lib/environment.d/40-omamobile-power-key.conf" ]]
 grep -qx 'MESA_SHADER_CACHE_MAX_SIZE=256M' "$tmp/stage/usr/lib/environment.d/50-laguna-mesa-cache.conf"
 grep -qx 'OMAMOBILE_MONITOR_HANDOFF=1' "$tmp/stage/usr/lib/environment.d/55-rango-monitor-handoff.conf"
-grep -qE '^After=.*\bpowervr-bind\.service\b' "$tmp/stage/usr/lib/systemd/system/laguna-hyprland.service"
+grep -qE '^After=.*\brango-gpu-boot-prepare\.service\b' "$tmp/stage/usr/lib/systemd/system/laguna-hyprland.service"
+# The GPU: the drivers come from the kernel package; only the boot unit
+# loads them, by name, and nothing autoloads them.
+[[ ! -e "$tmp/stage/usr/lib/systemd/system/powervr-bind.service" ]]
+assert_absent '^powervr$' "$tmp/stage/etc/modules-load.d/laguna-rango.conf"
+[[ -x "$tmp/stage/usr/lib/omamobile/rango-gpu-boot-prepare" ]]
+[[ -f "$tmp/stage/usr/lib/modprobe.d/rango-gpu.conf" ]]
+[[ $(readlink "$tmp/stage/usr/lib/systemd/system/graphical.target.wants/rango-gpu-boot-prepare.service") == ../rango-gpu-boot-prepare.service ]]
+python3 -B "$pkg_dir/test/test-boot-prepare.py" 2>"$tmp/boot-prepare.log" || { cat "$tmp/boot-prepare.log" >&2; fail 'rango-gpu-boot-prepare tests'; }
 
 # 16. Bluetooth coex serialization and bootloader BD_ADDR provisioning scripts.
 bt_coex=$pkg_dir/bin/omamobile-bt-coex
