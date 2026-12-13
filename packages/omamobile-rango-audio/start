@@ -1,0 +1,101 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Readiness checks before the two one-shot firmware writes. No reload or
+# unload on failure. The executor can recover by disabling the unit at boot.
+set -euo pipefail
+
+fail() { echo "Rango audio: $*" >&2; exit 1; }
+property() { tr -d '\0' < "$1"; }
+expect() { [[ -r $1 && $(property "$1") == "$2" ]] || fail "expected $1 = $2"; }
+
+firmware() {
+  local dir
+  for dir in "updates/$release" updates "$release" .; do
+    if [[ -f $root/lib/firmware/$dir/$fw ]]; then
+      echo "$digest  $root/lib/firmware/$dir/$fw" | sha256sum --status -c - || fail "AoC firmware mismatch"
+      return 0
+    fi
+  done
+  fail "missing AoC firmware"
+}
+
+amps_bound() {
+  local side dev
+  for side in 0 1; do
+    for dev in "$root"/sys/bus/spi/devices/spi*; do
+      if [[ $dev/of_node -ef $spi/cs35l43@$side && $dev/driver -ef $root/sys/bus/spi/drivers/cs35l43 ]]; then
+        continue 2
+      fi
+    done
+    return 1
+  done
+}
+
+online() {
+  local svc
+  for svc in audio_output_control audio_input_control audio_playback1 audio_capture0; do
+    grep -Eq "^[[:space:]]+[0-9]+ $svc( |$)" "$dbg/services" || return 1
+  done
+  [[ -d $root/proc/asound/lgaaocaudio/pcm0p && -d $root/proc/asound/lgaaocaudio/pcm0c ]]
+}
+
+wait_for() {
+  local i
+  for ((i=0; i<$2; i++)); do
+    if "$1"; then return 0; fi
+    sleep 1
+  done
+  fail "timeout waiting for $1"
+}
+
+offline() {
+  [[ $(head -1 "$dbg/services") == offline ]] || fail "AoC already in use"
+  grep -q '^gsa_aoc_state: 0 (inactive)$' "$dbg/info" || fail "GSA not inactive"
+}
+
+boot() {
+  local dt=$root/sys/firmware/devicetree/base dbg=$root/sys/kernel/debug/lga-aoc
+  local spi=$dt/soc/spi@db13000 aoc=$dt/soc/aoc@9000000
+  local card=$root/sys/module/snd_soc_lga_aoc/parameters codec=$root/sys/module/snd_soc_cs35l43/parameters
+  local fw=google/aoc-rango.bin side
+  source "$root/usr/lib/omamobile/rango-audio.limits"
+  grep -zqx 'google,lga-rango' "$dt/compatible" || fail "wrong board"
+  expect "$aoc/status" okay
+  expect "$aoc/firmware-name" "$fw"
+  for side in 0 1; do
+    expect "$spi/cs35l43@$side/compatible" cirrus,cs35l43
+    expect "$spi/cs35l43@$side/status" okay
+    cmp -s <(printf '\0\0\x0f\xa0') "$spi/cs35l43@$side/cirrus,bst-ipk-ma" || fail "expected 4000 mA DT"
+  done
+  offline
+  firmware
+  # The device package normally loads the card at boot. Never replace a
+  # running module. Refuse the old d120 module before enabling SPI18.
+  modprobe snd-soc-lga-aoc
+  expect "$card/amp_interlock" Y
+  expect "$card/tdm0_amps" Y
+  expect "$card/playback_service" audio_playback1
+  expect "$card/capture_service" audio_capture0
+  modprobe snd-soc-wm-adsp
+  modprobe snd-soc-cs35l43
+  expect "$codec/max_gain" "$max_gain"
+  expect "$codec/max_pcm" "$max_pcm"
+  case $(property "$spi/status") in
+    disabled) modprobe spi18-enable ;;
+    okay) ;;
+    *) fail "unexpected SPI18 status" ;;
+  esac
+  wait_for amps_bound 15
+  offline
+  (set -C; : > "$root/run/omamobile-rango-audio.attempted") || fail "already attempted"
+  timeout 180 bash -c 'printf %s "$1" > "$2"' _ "$fw" "$dbg/load"
+  timeout 60 bash -c 'printf 1 > "$1"' _ "$dbg/start"
+  wait_for online 80
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  root=
+  release=$(uname -r)
+  digest=90f7d2017d946239c41725ae876b6e7926da5d2bc9da4c3be54497a04d112bfd
+  boot
+fi

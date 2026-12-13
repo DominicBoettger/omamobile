@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Start Rango AoC audio after both CS35L43 amplifiers bind
+Requires=sys-kernel-debug.mount
+After=sys-kernel-debug.mount systemd-modules-load.service systemd-udevd.service local-fs.target omamobile-bt-coex.service
+ConditionPathExists=!/run/omamobile-rango-audio.attempted
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=360
+ExecStart=/usr/lib/omamobile/rango-audio
+
+[Install]
+WantedBy=multi-user.target
