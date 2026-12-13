@@ -1,0 +1,36 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Host only. Supply the kernel repo, prepared d120 output and a new directory.
+set -euo pipefail
+[[ $# == 3 ]] || exit 2
+linux=$(realpath -e "$1")
+build=$(realpath -e "$2")
+src=$(realpath -e "$build/source")
+rev=87cae1ff3eef1d0dead4fe8b3129fe79fad46d89
+[[ $(git -C "$src" rev-parse HEAD) == 1e229261f87234c2ac5b49cb160012c870ada903 ]]
+(cd "$build" && sha256sum --strict -c - <<'SUM'
+fe599ad8149c978c287bd6fe28d42d0edf2a39f3c59f444b89c92ee5887ac027  .config
+54b078610d7372eb728a771368b0dfe7da5e5b67e2f27b72b9ebaba0a79f0464  Module.symvers
+SUM
+)
+mkdir "$3"
+cd "$3"
+git -C "$linux" archive "$rev" sound/soc/codecs/cs35l43{.c,.h,-spi.c,-tables.c,-protect.h} \
+    include/sound/cs35l43{,-amp}.h sound/soc/google/lga-aoc-audio.c \
+    include/linux/soc/google/lga-aoc.h drivers/misc/spi18-enable.c | tar -xf -
+cp sound/soc/codecs/cs35l43* sound/soc/google/lga-aoc-audio.c drivers/misc/spi18-enable.c .
+cat >Makefile <<'MAKE'
+ccflags-y := -I$(src)/include -I$(srctree)/sound/soc/codecs -DCONFIG_SND_SOC_CS35L43_MODULE=1
+CFLAGS_lga-aoc-audio.o := -include $(src)/include/linux/soc/google/lga-aoc.h
+snd-soc-cs35l43-y := cs35l43.o cs35l43-tables.o cs35l43-spi.o
+snd-soc-lga-aoc-y := lga-aoc-audio.o
+obj-m := snd-soc-cs35l43.o snd-soc-lga-aoc.o spi18-enable.o
+MAKE
+make -C "$src" O="$build" M="$(pwd -P)" ARCH=arm64 LLVM=1 W=1 -j4 \
+    KCFLAGS="-ffile-prefix-map=$(pwd -P)=. -ffile-prefix-map=$src=kernel -ffile-prefix-map=$build=kbuild" modules
+for f in *.ko; do
+    llvm-objcopy --dump-section .note.gnu.build-id="$f.note" "$f" "$f.copy"
+    sha256sum "$f" "$f.note"
+done
+llvm-nm -u snd-soc-lga-aoc.ko | grep -w cs35l43_zero_tdm_clock
+! llvm-nm -u snd-soc-lga-aoc.ko | grep -w cs35l43_set_tdm_clock

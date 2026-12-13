@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory() as root:
         (dev/'driver').symlink_to(driver)
         status = dev/'protection'
         line = (f'fw=1820d6 version=071d01 model=323 cal=verified delta={side + 3} '
-                'media=validated booted=1 running=1 playing=0\n')
+                'media=validated booted=1 running=1 playing=0 global=0 amp=0\n')
         status.write_text(line)
         records.append((status, line))
     with patch.dict(g, SPI=spi, DT=dt):
