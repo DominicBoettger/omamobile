@@ -1,6 +1,6 @@
 # Rango v20 silent SPI timing diagnostic
 
-Pair 0.1.2-20 with 0.1.4-20 only. Require a reviewed pin and separate
+Pair 0.1.2-21 with 0.1.4-21 only. Require a reviewed pin and separate
 authorization for the held preload and for one immutable zero stream.
 Never continue to normal playback. The codec has no PUP or GLOBAL-on
 sequence. AMP stays off. The reset cutoff remains idle.
@@ -17,3 +17,6 @@ excluding contention, with no measured CS count or frequency. The
 250 ms rejection budget cannot bound a blocked bus. Real power
 transitions, IRQ contention, writes, scheduler delays and sleeps need
 separate accounting. Do not derive a timeout automatically. Always HOLD.
+
+Release 21 establishes the quiescent BLOCK image before peak setup.
+The held preload and the timing run both retain the output checks.
