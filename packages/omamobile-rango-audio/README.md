@@ -1,6 +1,6 @@
-# Rango v21b silent Stage A
+# Rango silent duplex timing on v21b Stage A
 
-Pair 0.1.2-23 with d120 0.1.4-23 only. Keep the held preload and
+Pair 0.1.2-25 with d120 0.1.4-25 only. Keep the held preload and
 release the one-shot test separately after the cold boot review.
 The card publishes only zeros. AMP stays disabled, including while
 GLOBAL is asserted. No tone or normal playback is supported.
@@ -35,3 +35,23 @@ GLOBAL have not been measured. IRQ, GPIO, PM, blocked transfers and
 scheduler delays have no proven bound. Reset shares a power domain
 with SPI. Neither software deadline guarantees physical shutdown time.
 No retry, unload, automatic recovery or test of protection under load.
+
+## Diagnostic capture
+
+Release 25 has a separate one-shot capture path. Only an authorized
+duplex run may open the internal PDM microphones. Use raw 48 kHz stereo
+S16_LE, 480 frames per period and 3840 per buffer. The microphone mask
+is 7. The driver erases incoming samples in scratch, zeroes the DMA
+span and returns only zeros to ALSA. The EP1 stream remains immutable
+silence. Start capture first, then playback after observed input progress.
+End playback first. Allow 4.5 s from capture prepare until stop entry
+and less than 5 s to complete teardown. Expiry requests cleanup without
+userspace. Delayed work, suspend and IPC stalls have no hard time bound.
+
+After both handles close, read the platform device's duplex attribute
+as root. Each 32-byte record contains four little-endian 64-bit values.
+They are the kind, BOOTTIME before the operation and at commit in ns,
+and a cumulative byte count. Kinds 1, 2 and 3 denote EP1 consumption,
+EP1 publication and discarded PDM input respectively. Treat any fault,
+missing evidence or timeout as a stop. These counters do not measure
+acoustic latency or confirm physical microphone shutdown.
