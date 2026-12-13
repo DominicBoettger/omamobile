@@ -15,14 +15,14 @@ SUM
 )
 mkdir "$3"
 cd "$3"
-git -C "$linux" archive "$rev" sound/soc/codecs/cs35l43{.c,.h,-spi.c,-tables.c,-protect.h} \
+git -C "$linux" archive "$rev" sound/soc/codecs/cs35l43{.c,.h,-cutoff.c,-cutoff.h,-spi.c,-tables.c,-protect.h} \
     include/sound/cs35l43{,-amp}.h sound/soc/google/lga-aoc-audio.c \
     include/linux/soc/google/lga-aoc.h drivers/misc/spi18-enable.c | tar -xf -
 cp sound/soc/codecs/cs35l43* sound/soc/google/lga-aoc-audio.c drivers/misc/spi18-enable.c .
 cat >Makefile <<'MAKE'
 ccflags-y := -I$(src)/include -I$(srctree)/sound/soc/codecs -DCONFIG_SND_SOC_CS35L43_MODULE=1
 CFLAGS_lga-aoc-audio.o := -include $(src)/include/linux/soc/google/lga-aoc.h
-snd-soc-cs35l43-y := cs35l43.o cs35l43-tables.o cs35l43-spi.o
+snd-soc-cs35l43-y := cs35l43.o cs35l43-cutoff.o cs35l43-tables.o cs35l43-spi.o
 snd-soc-lga-aoc-y := lga-aoc-audio.o
 obj-m := snd-soc-cs35l43.o snd-soc-lga-aoc.o spi18-enable.o
 MAKE

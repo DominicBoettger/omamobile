@@ -2,7 +2,7 @@
 pkgname=omamobile-rango-audio
 pkgver=$(cat "${startdir:-.}/version")
 pkgrel=19
-pkgdesc="Rango offline review only (PUP blocked, no deployment)"
+pkgdesc="Rango CS35L43 stage A v19 with the independent reset cutoff (offline build)"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
