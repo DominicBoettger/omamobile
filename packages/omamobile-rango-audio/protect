@@ -69,7 +69,7 @@ def inputs():
         private(FW / name, stat.S_IFREG | 0o644)
         require(digest(FW / name) == sha)
     require(digest(MODULE / 'snd_soc_lga_aoc/notes/.note.gnu.build-id') ==
-            '5151da1cc08c406d6da33f5a32ccf200191d6534731f6340a849a7bd2bdba8aa')
+            '0d098c3ff5ea413785a6eff334c39b24f5be6c9e7bf63da85eb500ef1d96a477')
     codec = MODULE / 'snd_soc_cs35l43'
     require(digest(codec / 'notes/.note.gnu.build-id') == PIN)
     require(not (codec / 'parameters/standby_test').exists())

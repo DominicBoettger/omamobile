@@ -2,19 +2,19 @@
 # Diagnostic only. Build from the Linux revision pinned in build-zero.
 pkgname=omamobile-rango-audio-d120
 pkgver=0.1.4
-pkgrel=25
+pkgrel=26
 pkgdesc="Rango silent duplex timing with redacted input and AMP disabled"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(GPL-2.0-only)
-depends=(kmod 'omamobile-rango-audio=0.1.2-25')
+depends=(kmod 'omamobile-rango-audio=0.1.2-26')
 options=(!strip !debug)
 _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
 source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
   af53036c8b7fa0590deb0492b2708b9300cce3cadff4d5dbb0affbc7eeea1bf6
-  53f78c3c5f72c858c4a35a54bbe233b18babd9a13dda8d0007cf8dec5f55ae5b
+  8ad955163eefbd7f70926f2a7255d308502eca661db17b5a1e9500d034e23627
   1b153ac60908ff0b756b269be17f80ee4382bb7d9c76737335effa492d115c0d
 )
 
