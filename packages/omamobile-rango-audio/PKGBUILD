@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-audio
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=18
-pkgdesc="Rango digital zero diagnostic (held, outputs disabled)"
+pkgrel=19
+pkgdesc="Rango offline review only (PUP blocked, no deployment)"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
