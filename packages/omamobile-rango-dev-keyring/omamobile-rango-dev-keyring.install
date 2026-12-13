@@ -11,8 +11,15 @@ post_upgrade() {
 
 post_remove() {
   # The key is trusted only through this package: without it, pacman
-  # asks about rango-dev signatures again, as before the install.
-  if [[ -d /etc/pacman.d/gnupg ]]; then
-    pacman-key --delete 3D72192FA0C2F8D1827C0170C1496722ADE4AB29 || :
+  # asks about rango-dev signatures again, as before the install. A key
+  # that stays behind would stay trusted, so that is an error, not a
+  # warning.
+  local fpr=3D72192FA0C2F8D1827C0170C1496722ADE4AB29
+  [[ -d /etc/pacman.d/gnupg ]] || return 0
+  pacman-key --list-keys "$fpr" >/dev/null 2>&1 || return 0
+  if ! pacman-key --delete "$fpr" || pacman-key --list-keys "$fpr" >/dev/null 2>&1; then
+    echo "==> ERROR: the rango-dev key $fpr is still in pacman's keyring and still trusted." >&2
+    echo "==> ERROR: remove it by hand: pacman-key --delete $fpr" >&2
+    return 1
   fi
 }
