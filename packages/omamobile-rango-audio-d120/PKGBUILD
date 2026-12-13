@@ -2,18 +2,18 @@
 # Diagnostic only. Build from the Linux revision pinned in build-zero.
 pkgname=omamobile-rango-audio-d120
 pkgver=0.1.4
-pkgrel=15
+pkgrel=16
 pkgdesc="Rango digital zero diagnostic (held, outputs disabled)"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(GPL-2.0-only)
-depends=(kmod 'omamobile-rango-audio=0.1.2-15')
+depends=(kmod 'omamobile-rango-audio=0.1.2-16')
 options=(!strip !debug)
 _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
 source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
-  523b638da01fec5cc88e24ebc71f9c556f07703a6e7ca0d11553cf6fde1175af
+  715d440da6dc51544c4748686773922acd3d15f423db9e6aa3205b93a7decd20
   872fff4645298012e4e0b9f07fc7cf539af2b550a6353eb5c85df9aaaffd18be
   1b153ac60908ff0b756b269be17f80ee4382bb7d9c76737335effa492d115c0d
 )

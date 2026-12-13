@@ -1,7 +1,7 @@
 # Isolated digital zero pair
 
 Only for an offline review of the d120 diagnostic. Both module and user
-packages are required at release 15. Use the Linux commit in build-zero,
+packages are required at release 16. Use the Linux commit in build-zero,
 an existing d120 build tree (including its source link), LLVM r596125
 and an empty destination per invocation.
 
