@@ -1,22 +1,32 @@
-# Rango v20 silent SPI timing diagnostic
+# Rango v21 silent Stage A
 
-Pair 0.1.2-21 with 0.1.4-21 only. Require a reviewed pin and separate
-authorization for the held preload and for one immutable zero stream.
-Never continue to normal playback. The codec has no PUP or GLOBAL-on
-sequence. AMP stays off. The reset cutoff remains idle.
+Pair 0.1.2-22 with d120 0.1.4-22 only. Keep the held preload and
+release the one-shot test separately after the cold boot review.
+The card publishes only zeros. AMP stays disabled, including while
+GLOBAL is asserted. No tone or normal playback is supported.
 
-Both sides must reach WAITING after PLAY and the media delta. Under the
-pair lock take two sets of eight paired samples at a requested 4 MHz.
-Set 0 includes the full route check. Set 1 omits its twelve reads only
-for timing while both outputs stay off. Each set ends with a separate
-15-read off profile per side while still WAITING. The real PAUSE and
-paired off checks follow. Require both sides and all 36 timing records.
+Under the pair lock take both ALSA controls and DAPM locks without
+waiting, or abort and pause. Verify both routes before arming and
+again after successful disarm before releasing the locks. Budget from
+the v20 measurement on boot 04a93de6, at a requested 4 MHz SPI rate.
 
-Times use CLOCK_BOOTTIME in ns. Read counts describe the code path,
-excluding contention, with no measured CS count or frequency. The
-250 ms rejection budget cannot bound a blocked bus. Real power
-transitions, IRQ contention, writes, scheduler delays and sleeps need
-separate accounting. Do not derive a timeout automatically. Always HOLD.
+* Before PUP require at least 45 ms remaining on both stream deadlines.
+  Arm one fixed reset deadline from the same clock as the 30 ms trial.
+  Never extend it. Keep live peak, REF, EINT1/3, GLOBAL, BLOCK, DSP
+  health, STS2, EN and XM reads in every sample. Require WAITING before
+  each side's own GLOBAL, then stable lock and RUNNING on both.
+* At most 8 pairs of 15 reads per chip, plus 12 writes. The measured
+  per-side maxima sum to 19.829080 ms over eight pairs. Two requested
+  poll sleeps total at most 0.30 ms. Allow 1.2 ms for writes at an
+  assumed 100 us each. Remaining margin is 8.67 ms.
+* Reserve 15 ms for shutdown. Off reads measured 2.400205 ms per
+  pair at the sum of maxima. Add 5.5 ms of requested sleeps and
+  1.6 ms for 14 writes plus two transfer allowances. Margin is
+  5.499 ms. Always attempt paired off, PAUSE and live verification.
+  Fresh protection latch checks precede disarm. Faults require HOLD.
 
-Release 21 establishes the quiescent BLOCK image before peak setup.
-The held preload and the timing run both retain the output checks.
+These estimates cover the clean path. Writes and contention under
+GLOBAL have not been measured. IRQ, GPIO, PM, blocked transfers and
+scheduler delays have no proven bound. Reset shares a power domain
+with SPI. Neither software deadline guarantees physical shutdown time.
+No retry, unload, automatic recovery or test of protection under load.

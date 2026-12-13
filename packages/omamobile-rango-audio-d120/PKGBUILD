@@ -2,18 +2,18 @@
 # Diagnostic only. Build from the Linux revision pinned in build-zero.
 pkgname=omamobile-rango-audio-d120
 pkgver=0.1.4
-pkgrel=21
-pkgdesc="Rango CS35L43 v20 WAITING SPI read timing only (offline build)"
+pkgrel=22
+pkgdesc="Rango CS35L43 v21 silent GLOBAL trial with hardware AMP disabled (offline build)"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(GPL-2.0-only)
-depends=(kmod 'omamobile-rango-audio=0.1.2-21')
+depends=(kmod 'omamobile-rango-audio=0.1.2-22')
 options=(!strip !debug)
 _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
 source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
-  7d6eb6503075fb0c49def782a7cc1c86a974bf291e6869718b3bdaabd6ded028
+  c7c933544960c92c01fb7999b88db2ccef898e74569303487012c3e7a21b8f4a
   dea3f01375e47a4b18fbe6cf5c250739787e2052afa5f22965435d3a49a277db
   1b153ac60908ff0b756b269be17f80ee4382bb7d9c76737335effa492d115c0d
 )
