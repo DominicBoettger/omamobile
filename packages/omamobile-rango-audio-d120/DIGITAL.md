@@ -1,9 +1,9 @@
-# Rango silent duplex timing on v21b Stage A
+# Rango single test tone on v21b Stage A
 
-Pair 0.1.2-26 with d120 0.1.4-26 only. Keep the held preload and
+Pair 0.1.2-27 with d120 0.1.4-27 only. Keep the held preload and
 release the one-shot test separately after the cold boot review.
-The card publishes only zeros. AMP stays disabled, including while
-GLOBAL is asserted. No tone or normal playback is supported.
+The one-shot test plays exactly one fixed tone with AMP enabled; all
+other publications are zeros. No normal playback is supported.
 
 Under the pair lock take both ALSA controls and DAPM locks without
 waiting, or abort and pause. Verify both routes before arming and
@@ -38,12 +38,12 @@ No retry, unload, automatic recovery or test of protection under load.
 
 ## Diagnostic capture
 
-Release 26 has a separate one-shot capture path. Only an authorized
+Release 27 has a separate one-shot capture path. Only an authorized
 duplex run may open the internal PDM microphones. Use raw 48 kHz stereo
 S16_LE, 480 frames per period and 3840 per buffer. The microphone mask
 is 7. The driver erases incoming samples in scratch, zeroes the DMA
-span and returns only zeros to ALSA. The EP1 stream remains immutable
-silence. Start capture first, then playback after observed input progress.
+span and returns only zeros to ALSA. EP1 carries silence apart from
+the single test tone. Start capture first, then playback after observed input progress.
 End playback first. Allow 4.5 s from capture prepare until stop entry
 and less than 5 s to complete teardown. Expiry requests cleanup without
 userspace. Delayed work, suspend and IPC stalls have no hard time bound.
@@ -52,7 +52,9 @@ After both handles close, read the platform device's duplex attribute
 as root. Each 32-byte record contains four little-endian 64-bit values.
 They are the kind, BOOTTIME before the operation and at commit in ns,
 and a cumulative byte count. Kinds 1, 2 and 3 denote EP1 consumption,
-EP1 publication and discarded PDM input respectively. Treat any fault,
+EP1 publication and discarded PDM input respectively; kind 4 is a
+published tone period. The tone attribute next to it holds the watch
+and microphone record, readable after both handles close. Treat any fault,
 missing evidence or timeout as a stop. These counters do not measure
 acoustic latency or confirm physical microphone shutdown.
 
@@ -61,3 +63,27 @@ original capture deadline. Check reply ID, sequence, type, status and
 length for 208, 293, 209 and 204. Keep the short shutdown timeouts.
 The command log contains timing and header metadata only. The mic
 index identifies the request. A late start cannot authorize playback.
+
+## Single test tone
+
+The card renders one fixed tone in the kernel: 1 kHz stereo at
+-20 dBFS peak, 400 ms as four 100 ms blocks with 10 ms ramps, after
+3360 zero frames and followed by 960 zero frames. Gain is 1 and the
+PCM volume 0 dB, checked live on both sides before arming. A watch
+timer independent of SPI and of the pair, card and device locks fires
+the reset cutoff on any missed obligation: T0 within 30 ms of arming,
+the right AMP write within 4.5 ms of T0, both sides confirmed within
+8.5 ms, a fresh pair sample in every fixed 5 ms slot, EP1 consumption
+and publication within 20 ms, a microphone delivery within 10 ms, the
+first tone period before 60 ms, the tail before 563 ms and both AMP
+bits verified clear by 670 ms. The disarm claim must happen before
+690 ms. The reset cutoff stays at 700 ms from the pre-PUP sample and is
+never extended. Each tone period is checked again right before its
+ring write. A fired cutoff latches until reboot.
+
+The microphones run in the same one-shot duplex window. Samples stay
+in kernel memory and are erased after analysis. Only block powers at
+800, 1000 and 1250 Hz on channel 0 are recorded: channel 1 is data
+only. A missing, clipped, silent or late recording reports OPEN, never
+PASS. The record does not prove acoustic level, protection behaviour
+or physical microphone shutdown.

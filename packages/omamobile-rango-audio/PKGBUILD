@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-audio
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=26
-pkgdesc="Rango silent duplex timing with redacted input and AMP disabled"
+pkgrel=27
+pkgdesc="Rango single watched test tone with redacted microphone check"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)

@@ -17,7 +17,7 @@ MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')
 DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
-PIN = 'efc97db7670fe7128bb2340a22ac5fc4fd094d8a39a75a173ac50685d3fb9c3e'
+PIN = '6341a4e0da08a70277574804e04e3bdca768f6d798ed2e818baeb5958b4b5c96'
 ASSETS = {
     'cs35l43-dsp1-spk-prot.wmfw':
         '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
@@ -69,7 +69,7 @@ def inputs():
         private(FW / name, stat.S_IFREG | 0o644)
         require(digest(FW / name) == sha)
     require(digest(MODULE / 'snd_soc_lga_aoc/notes/.note.gnu.build-id') ==
-            '0d098c3ff5ea413785a6eff334c39b24f5be6c9e7bf63da85eb500ef1d96a477')
+            '935cc34a0f37feb43c67f64626802676b7187690106b87b6db8a030bfdbf1d5d')
     codec = MODULE / 'snd_soc_cs35l43'
     require(digest(codec / 'notes/.note.gnu.build-id') == PIN)
     require(not (codec / 'parameters/standby_test').exists())
