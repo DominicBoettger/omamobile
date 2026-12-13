@@ -26,6 +26,9 @@ boot = "bc5cda8f-1021-47d3-bcda-623718c4405f"
 # The d120 DSI kernel and its boot image, paired by 0.1.1-12 and refused now.
 DSI_NOTES = bytes.fromhex((here / "kernel.notes.hex").read_text())
 DSI_IMAGE = "1d3422413b6dc0ef81e20738ece936c917c861a263dff536f33d7a7af97bc90c"
+# K1 and its boot image, paired by 0.1.1-14 and -15 and refused now.
+K1_NOTES = bytes.fromhex((here / "kernel-laguna-k1-1.notes.hex").read_text())
+K1_IMAGE = "12ffa285f9bcedf16362532837e103f7aa5deb45d2266ede62e62f6f5bf3fb3a"
 # The d120 kernel and its boot image, paired by 0.1.1-13 and -14 and refused now.
 D120_NOTES = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
 D120_IMAGE = "4c490743241fd2a82c2a0f6bb769a50fe04808ffb1b8941971307401f9835016"
@@ -197,7 +200,7 @@ class BootReadyTests(unittest.TestCase):
         self.assertTrue({signal.SIGTERM, signal.SIGINT, signal.SIGHUP} <= self.machine.held_during_write)
         self.assertNotIn(signal.SIGTERM, signal.pthread_sigmask(signal.SIG_BLOCK, []))
 
-    def test_the_k2_pair_marks_slot_b_too(self):
+    def test_the_k21_pair_marks_slot_b_too(self):
         self.machine.values["/sys/kernel/notes"] = code["PAIRED_BUILDS"][1][0]
         self.machine.boot_b = code["PAIRED_BUILDS"][1][1]
         self.assertEqual(self.main(), 0)
@@ -286,9 +289,13 @@ class BootReadyTests(unittest.TestCase):
             "d120 pair": lambda m: (m.values.update({"/sys/kernel/notes": D120_NOTES}), setattr(m, "boot_b", D120_IMAGE)),
             "d120 kernel, K1 image": lambda m: m.values.update({"/sys/kernel/notes": D120_NOTES}),
             "K1 kernel, d120 image": lambda m: setattr(m, "boot_b", D120_IMAGE),
+            # the K1 pair that 0.1.1-14 and -15 accepted, whole or mixed
+            "K1 pair": lambda m: (m.values.update({"/sys/kernel/notes": K1_NOTES}), setattr(m, "boot_b", K1_IMAGE)),
+            "K1 kernel, K2 image": lambda m: m.values.update({"/sys/kernel/notes": K1_NOTES}),
+            "K2 kernel, K1 image": lambda m: setattr(m, "boot_b", K1_IMAGE),
             # each paired kernel only with its own boot image
-            "K1 kernel, K2 image": lambda m: setattr(m, "boot_b", code["PAIRED_BUILDS"][1][1]),
-            "K2 kernel, K1 image": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}),
+            "K2 kernel, K2.1 image": lambda m: setattr(m, "boot_b", code["PAIRED_BUILDS"][1][1]),
+            "K2.1 kernel, K2 image": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}),
         }.items():
             with self.subTest(name):
                 self.ready.unlink(missing_ok=True)
@@ -363,11 +370,11 @@ class BootReadyTests(unittest.TestCase):
 
 class PinTests(unittest.TestCase):
     def test_pins_match_the_helper_and_the_kernel_record(self):
-        k1_notes = bytes.fromhex((here / "kernel-laguna-k1-1.notes.hex").read_text())
         k2_notes = bytes.fromhex((here / "kernel-laguna-k2-1.notes.hex").read_text())
+        k21_notes = bytes.fromhex((here / "kernel-laguna-k2-2.notes.hex").read_text())
         self.assertEqual(code["PAIRED_BUILDS"], (
-            (k1_notes, "12ffa285f9bcedf16362532837e103f7aa5deb45d2266ede62e62f6f5bf3fb3a"),
-            (k2_notes, "9c552b018ba2c9fe2bc3c926a00ddb7e3745ac01338a7352bc82d04142f51ea6")))
+            (k2_notes, "9c552b018ba2c9fe2bc3c926a00ddb7e3745ac01338a7352bc82d04142f51ea6"),
+            (k21_notes, "3cf40b1e129f76e6ba19e111897e019f57daebb88167fa9c06543906c0281b87")))
         self.assertEqual(helper["PAIRED_NOTES"], tuple(paired for paired, _ in code["PAIRED_BUILDS"]))
         self.assertEqual(helper["BOOT_MARKERS"], (str(code["PENDING"]), str(code["READY"])))
 
