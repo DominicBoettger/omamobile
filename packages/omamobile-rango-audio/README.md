@@ -1,13 +1,14 @@
-# Stage A v19 with the reset cutoff, offline build
+# Stage A v19 with reset cutoff
 
-Pair 0.1.2-19 with 0.1.4-19 only. Built for review and signing; a device
-run needs its own reviewed bundle and t6's word.
+Pair 0.1.2-19 with 0.1.4-19 only. This diagnostic requires separate review,
+signing and run approval. The boot service stops at HELD. Playback uses
+immutable zeros, with AMP disabled and no capture.
 
-Before PUP the codec arms an independent cutoff on the shared reset line
-with a fixed deadline 20 ms after the trial start, which covers the 10 ms
-transition and the verified paired shutdown and is never extended.
-Disarm only after both sides were verified off and paused without error
-before the deadline; every other outcome, a sleep transition, a clock stop
-or a remove drives the line low from a dedicated worker. Once fired, the
-cutoff stays latched until reboot. The 20 ms is a model budget (ideal
-6.912 + 5.760 ms); there is no physical timing claim yet. AMP stays disabled.
+The driver arms a 20 ms reset deadline before the first PUP. Both sides
+share the first 10 ms for the transition. Shutdown follows immediately.
+The driver checks PAUSE, both outputs and the live fault registers before
+disarm. A fault or missed deadline requests reset through a separate GPIO
+worker. A fired cutoff latches until reboot. The worker shares a power
+domain with SPI. The timing model gives 6.912 ms for the transition and
+5.880 ms for shutdown under ideal assumptions. Neither timing nor a
+physical reset edge has been verified on this hardware.

@@ -17,7 +17,7 @@ MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')
 DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
-PIN = 'e00d10ed206dbe960c5a36266db6ed2f1e00ad64f99d751f1ac1ed9ffb98aae9'
+PIN = 'df29864e044d5ac1a16334688ec754107166f3c94aa0b51e0448ce94c8106047'
 ASSETS = {
     'cs35l43-dsp1-spk-prot.wmfw':
         '8cc9da15eb630f1a957c40ce5b7f46fca472044d101e2024b4afe97cc95154de',
