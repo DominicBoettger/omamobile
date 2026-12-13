@@ -1,9 +1,32 @@
-# Rango single test tone on v21b Stage A
+# Rango armed test window per stream
 
-Pair 0.1.2-27 with d120 0.1.4-27 only. Keep the held preload and
-release the one-shot test separately after the cold boot review.
-The one-shot test plays exactly one fixed tone with AMP enabled; all
-other publications are zeros. No normal playback is supported.
+Pair 0.1.2-28 with d120 0.1.4-28 only. Keep the held preload. Every
+stream on the speaker route stays silent unless it was armed while it
+already ran: write `timing <generation>` or `tone <generation>` to the
+codec's `window` attribute, using the generation the attribute shows.
+The generation is random per boot. Reading has no effect. One
+generation gets one arm, a DAPM power-down drops it, and the clock
+work consumes it. The arm is refused unless both clock works are still
+due more than 200 ms ahead, both sides are idle at gain 1 and 0 dB,
+EP1 and microphone input show fresh progress and the capture runs past
+the latest end of the window. A clock work more than 50 ms late opens
+no window. At most 16 windows open per boot, at least 2 s apart. A
+timing window only checks the TDM setup, without PLAY or power. A tone
+window plays exactly one fixed tone with AMP enabled; all other
+publications are zeros. No normal playback is supported. Gain 1 and
+PCM 817 only, until independent protection evidence exists.
+
+The AoC playback level is taken once per stream. Switch and volume
+puts fail with -EBUSY from the stream setup until its sink is idle
+again. START requires the level unmuted at 1000 and confirmed by the
+complete OUT_SET_PARAM 209 reply; a stale or short reply fails.
+Opening and starting the PCM needs no CAP_SYS_ADMIN; the records stay
+root-only.
+
+The PDN power-down follows the stock driver: clear PDN_DONE after the
+PDN patch, expect it clear before GLOBAL goes off and set 1 ms after.
+A stale or missing PDN_DONE is an unverified shutdown: the reset
+cutoff latches until reboot.
 
 Under the pair lock take both ALSA controls and DAPM locks without
 waiting, or abort and pause. Verify both routes before arming and
@@ -36,10 +59,15 @@ scheduler delays have no proven bound. Reset shares a power domain
 with SPI. Neither software deadline guarantees physical shutdown time.
 No retry, unload, automatic recovery or test of protection under load.
 
-## Diagnostic capture
+## Diagnostic capture and runs
 
-Release 27 has a separate one-shot capture path. Only an authorized
-duplex run may open the internal PDM microphones. Use raw 48 kHz stereo
+One run is one playback and one capture stream. The first open starts
+a run and resets only its own records. The records of a finished run
+stay locked until its number is written to the platform device's `run`
+attribute; until then a new open fails with -EBUSY. A run that leaves
+an error, a shutdown obligation or a truncated trace fails the card
+until reboot. Only an authorized duplex run may open the internal PDM
+microphones. Use raw 48 kHz stereo
 S16_LE, 480 frames per period and 3840 per buffer. The microphone mask
 is 7. The driver erases incoming samples in scratch, zeroes the DMA
 span and returns only zeros to ALSA. EP1 carries silence apart from
@@ -53,7 +81,8 @@ as root. Each 32-byte record contains four little-endian 64-bit values.
 They are the kind, BOOTTIME before the operation and at commit in ns,
 and a cumulative byte count. Kinds 1, 2 and 3 denote EP1 consumption,
 EP1 publication and discarded PDM input respectively; kind 4 is a
-published tone period. The tone attribute next to it holds the watch
+published tone period, kinds 5 and 6 the open and close of a stream of
+the run (count 0 playback, 1 capture). The tone attribute next to it holds the watch
 and microphone record, readable after both handles close. Treat any fault,
 missing evidence or timeout as a stop. These counters do not measure
 acoustic latency or confirm physical microphone shutdown.

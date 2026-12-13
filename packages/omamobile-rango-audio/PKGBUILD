@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-audio
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=27
-pkgdesc="Rango single watched test tone with redacted microphone check"
+pkgrel=28
+pkgdesc="Rango explicitly armed test window per stream at gain 1"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(MIT)
