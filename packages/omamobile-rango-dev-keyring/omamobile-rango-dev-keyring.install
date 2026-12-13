@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: MIT
+post_install() {
+  if [[ -d /etc/pacman.d/gnupg ]]; then
+    pacman-key --populate rango-dev
+  fi
+}
+
+post_upgrade() {
+  post_install
+}
+
+post_remove() {
+  # The key is trusted only through this package: without it, pacman
+  # asks about rango-dev signatures again, as before the install.
+  if [[ -d /etc/pacman.d/gnupg ]]; then
+    pacman-key --delete 3D72192FA0C2F8D1827C0170C1496722ADE4AB29 || :
+  fi
+}

@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: MIT
+# Maintainer: Dominic Böttger
+pkgname=omamobile-rango-dev-keyring
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="The Rango development key, for pacman"
+arch=(any)
+url="https://github.com/derekross/omamobile"
+license=(MIT)
+install=omamobile-rango-dev-keyring.install
+
+package() {
+  install -Dm644 "$startdir/rango-dev.gpg" "$pkgdir/usr/share/pacman/keyrings/rango-dev.gpg"
+  install -Dm644 "$startdir/rango-dev-trusted" "$pkgdir/usr/share/pacman/keyrings/rango-dev-trusted"
+  install -Dm644 "$startdir/rango-dev-revoked" "$pkgdir/usr/share/pacman/keyrings/rango-dev-revoked"
+  install -Dm644 "$startdir/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
