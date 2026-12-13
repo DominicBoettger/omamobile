@@ -12,6 +12,14 @@
 // bottom bar, and the bar draws its own.
 
 var VOXTYPE = "voxtype"
+
+function normalizeBackend(text) {
+  return String(text || "").trim().toLowerCase() === "earwig" ? "earwig" : "voxtype"
+}
+
+function backendLabel(backend) {
+  return normalizeBackend(backend) === "earwig" ? "Earwig" : "Voxtype"
+}
 // Voxtype stops a recording itself at [audio] max_duration_secs (Omarchy's
 // config: 60); the bar counts down to it. Voice settings offers longer caps
 // (DURATIONS); the wait after Done grows with the recording, about a sixth
@@ -37,7 +45,8 @@ var LEVEL_BARS = 24
 // recording that writes nothing can't hand back the last one), then
 // Voxtype writing the new one to filePath. One process: sh with the path
 // and the argv as arguments, nothing interpolated.
-function startArgv(filePath) {
+function startArgv(filePath, backend) {
+  if (normalizeBackend(backend) === "earwig") return ["omarchy-dictation-earwig", "start"]
   var path = String(filePath || "")
   return ["sh", "-c", 'rm -f -- "$1"; shift; exec "$@"', "sh", path,
           VOXTYPE, "record", "start", "--no-osd", "--file=" + path]
@@ -45,6 +54,48 @@ function startArgv(filePath) {
 
 var STOP_ARGV = [VOXTYPE, "record", "stop"]
 var CANCEL_ARGV = [VOXTYPE, "record", "cancel"]
+
+function stopArgv(backend) {
+  return normalizeBackend(backend) === "earwig" ? ["omarchy-dictation-earwig", "stop"] : STOP_ARGV
+}
+
+function cancelArgv(backend) {
+  return normalizeBackend(backend) === "earwig" ? ["earwig", "cancel"] : CANCEL_ARGV
+}
+
+function parseEarwigEvent(line) {
+  var o = null
+  try { o = JSON.parse(String(line || "")) } catch (e) { return null }
+  if (!o || typeof o !== "object") return null
+  if (o.event === "status" && o.status && o.status.state && typeof o.status.state.state === "string") {
+    var st = o.status.state.state
+    return { kind: "state", state: st === "finalizing" ? "transcribing" : st }
+  }
+  if (o.event === "state" && o.state && typeof o.state.state === "string") {
+    var s = o.state.state
+    return { kind: "state", state: s === "finalizing" ? "transcribing" : s }
+  }
+  if (o.event === "level" && typeof o.level === "number" && isFinite(o.level)) {
+    return { kind: "level", level: o.level }
+  }
+  if (o.event === "inserted" || o.event === "insert-failed") {
+    return { kind: "text", text: String(o.text || ""), inserted: o.event === "inserted" }
+  }
+  if (o.event === "nothing-inserted") {
+    return { kind: "empty" }
+  }
+  if (o.event === "error" || o.event === "model-not-ready") {
+    return { kind: "error", message: String(o.message || o.error || "Earwig is not ready.") }
+  }
+  return null
+}
+
+function parseEarwigModel(jsonText) {
+  var o = null
+  try { o = JSON.parse(String(jsonText || "")) } catch (e) { return "" }
+  if (!o || typeof o !== "object" || !o.model || typeof o.model.model !== "string") return ""
+  return o.model.model
+}
 
 function transcriptPath(runtimeDir) {
   return String(runtimeDir || "/tmp") + "/" + TRANSCRIPT_NAME
@@ -293,14 +344,27 @@ function modelShort(id) {
 
 // The level meter: the last LEVEL_BARS loudness values (0..1), oldest
 // first, as a new array (QML sees a change only on reassignment). rms from
-// voxtype-audio-bridge is small for speech (0.02-0.3): a square root
-// spreads it over the bar's height.
-function pushLevel(levels, rms) {
+// voxtype-audio-bridge is linear speech amplitude (0.02-0.3): a square root
+// spreads it over the bar's height. Earwig emits already-normalized 0..1
+// levels mapped across -60..0 dBFS, so those append directly without gain.
+function clamp01(value) {
+  var n = Number(value)
+  return isFinite(n) ? Math.max(0, Math.min(1, n)) : 0
+}
+
+function appendLevel(levels, value) {
   var next = (levels || []).slice()
-  var v = Math.sqrt(Math.max(0, Math.min(1, Number(rms) || 0)))
-  next.push(Math.min(1, v * 1.6))
+  next.push(clamp01(value))
   while (next.length > LEVEL_BARS) next.shift()
   return next
+}
+
+function pushLevel(levels, rms) {
+  return appendLevel(levels, Math.sqrt(clamp01(rms)) * 1.6)
+}
+
+function pushNormalizedLevel(levels, level) {
+  return appendLevel(levels, level)
 }
 
 // The meter's LEVEL_BARS bars from the levels so far, newest at the right:
@@ -510,13 +574,17 @@ if (typeof module !== "undefined") {
   module.exports = {
     VOXTYPE: VOXTYPE, MAX_SECONDS: MAX_SECONDS, DURATIONS: DURATIONS, TRANSCRIPT_NAME: TRANSCRIPT_NAME, HOLD_MS: HOLD_MS,
     LEVEL_BARS: LEVEL_BARS, STOP_ARGV: STOP_ARGV, CANCEL_ARGV: CANCEL_ARGV, NOTHING_HEARD: NOTHING_HEARD,
-    startArgv: startArgv, transcriptPath: transcriptPath, voxState: voxState, step: step,
+    normalizeBackend: normalizeBackend, backendLabel: backendLabel,
+    startArgv: startArgv, stopArgv: stopArgv, cancelArgv: cancelArgv,
+    parseEarwigEvent: parseEarwigEvent, parseEarwigModel: parseEarwigModel,
+    transcriptPath: transcriptPath, voxState: voxState, step: step,
     cleanTranscript: cleanTranscript, releaseStops: releaseStops,
     AGENT_APP_ID: AGENT_APP_ID, isAgent: isAgent, contextDestination: contextDestination,
     destinations: destinations, destinationLabel: destinationLabel, destinationNote: destinationNote,
     doneVerb: doneVerb, destinationHint: destinationHint, deliveryArgv: deliveryArgv, afterRead: afterRead,
     permissionText: permissionText, clock: clock, elapsedText: elapsedText, statusText: statusText,
-    modelShort: modelShort, pushLevel: pushLevel, meterBars: meterBars, parseLevel: parseLevel,
+    modelShort: modelShort, pushLevel: pushLevel, pushNormalizedLevel: pushNormalizedLevel,
+    meterBars: meterBars, parseLevel: parseLevel,
     themeWarning: themeWarning, SETTINGS_VERSION: SETTINGS_VERSION, DEFAULT_SETTINGS: DEFAULT_SETTINGS,
     SETTING_KEYS: SETTING_KEYS, defaultSettings: defaultSettings, parseSettings: parseSettings,
     withSetting: withSetting, serializeSettings: serializeSettings, MODELS: MODELS, modelFile: modelFile,

@@ -1,0 +1,103 @@
+# Background: latch a single square decode bound per imageUrl and preserve
+# ready continuity across fold/unfold devicePixelRatio and size transitions.
+#
+# Patch 0036 held decodeSize across zero-size transitions, but a foldable
+# display switch changes decodeSize (e.g. 450x985 <-> 1038x1076) and Qt 6.12
+# also emits ItemDevicePixelRatioHasChanged, triggering a background WebP
+# re-decode during which Image.status temporarily becomes Image.Loading and
+# `ready` drops to false. Latching a single square bound (`latchedDim`) per
+# `imageUrl` prevents `sourceSize` changes across fold/unfold, and tracking
+# `hasLoaded` keeps `ready` true while Qt retains the prior GPU texture via
+# `retainWhileLoading: true`.
+#
+# Applies on top of 0036 against Omarchy 4.5.0-3.
+
+diff --git i/shell/Ui/BackgroundMedia.qml w/shell/Ui/BackgroundMedia.qml
+--- i/shell/Ui/BackgroundMedia.qml
++++ w/shell/Ui/BackgroundMedia.qml
+@@ -16,21 +16,6 @@
+   // than decoding at the file's native size first.
+   property bool constrainDecode: false
+   property size decodeSize: Qt.size(0, 0)
+-  // The last full decode size for this path. A screen that turns resizes the
+-  // window through a moment of zero width or height; following decodeSize
+-  // there emptied the source, and the screen showed no wallpaper until the
+-  // next decode finished. A new path starts again from its own size.
+-  property size heldDecode: Qt.size(0, 0)
+-  function holdDecode() {
+-    if (decodeSize.width > 0 && decodeSize.height > 0) heldDecode = decodeSize
+-  }
+-  onDecodeSizeChanged: holdDecode()
+-  // decodeSize may follow the new path before or after this handler runs.
+-  onPathChanged: {
+-    heldDecode = Qt.size(0, 0)
+-    Qt.callLater(holdDecode)
+-  }
+-  Component.onCompleted: holdDecode()
+   readonly property var current: imageLoader.item
+   readonly property bool ready: current ? current.ready : false
+   // The file behind path could not be loaded, as when it was deleted.
+@@ -40,6 +25,34 @@
+   // that replaces the file behind an unchanged path shows the new pixels.
+   readonly property url imageUrl: path && !video ? Util.fileUrl(path) + (version ? "?v=" + version : "") : ""
+ 
++  // Latch a single square decode bound per imageUrl so fold/unfold size
++  // transitions never change sourceSize and never force Qt to drop the GPU
++  // texture or re-decode from disk.
++  readonly property int wantDim: constrainDecode
++    ? Math.max(0, Math.ceil(Math.max(decodeSize.width, decodeSize.height)))
++    : (version > 0 ? Math.max(0, Math.ceil(Math.max(width, height))) : 0)
++  property url latchedUrl: ""
++  property int latchedDim: 0
++
++  function updateLatch() {
++    if (!root.imageUrl) {
++      root.latchedUrl = ""
++      root.latchedDim = 0
++      return
++    }
++    if (root.latchedUrl !== root.imageUrl) {
++      root.latchedUrl = root.imageUrl
++      root.latchedDim = root.wantDim
++    } else if (root.latchedDim === 0 && root.wantDim > 0) {
++      root.latchedDim = root.wantDim
++    }
++  }
++
++  onImageUrlChanged: updateLatch()
++  onWantDimChanged: updateLatch()
++  onConstrainDecodeChanged: updateLatch()
++  Component.onCompleted: updateLatch()
++
+   Loader {
+     id: imageLoader
+     anchors.fill: parent
+@@ -51,17 +64,22 @@
+     id: imageComponent
+ 
+     Image {
+-      readonly property bool ready: status === Image.Ready
++      property bool hasLoaded: false
++      readonly property bool ready: status === Image.Ready || (hasLoaded && status === Image.Loading)
+       readonly property bool failed: status === Image.Error
+-      source: !root.constrainDecode || root.heldDecode.width > 0 ? root.imageUrl : ""
++      source: !root.constrainDecode || root.latchedDim > 0 ? root.imageUrl : ""
+       fillMode: Image.PreserveAspectCrop
+       asynchronous: true
+-      // A new decode size (a screen that turns) decodes again; keep showing
+-      // the last frame until it is ready instead of an empty layer.
+       retainWhileLoading: true
+       cache: root.cached
+-      sourceSize.width: root.constrainDecode ? root.heldDecode.width : (root.version > 0 ? width : 0)
+-      sourceSize.height: root.constrainDecode ? root.heldDecode.height : (root.version > 0 ? height : 0)
++      sourceSize.width: root.constrainDecode || root.version > 0 ? root.latchedDim : 0
++      sourceSize.height: root.constrainDecode || root.version > 0 ? root.latchedDim : 0
++      onStatusChanged: {
++        if (status === Image.Ready)
++          hasLoaded = true
++        else if (status === Image.Error || status === Image.Null)
++          hasLoaded = false
++      }
+     }
+   }
+ }

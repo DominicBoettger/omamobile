@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MIT
+#
+# The Rango (Pixel 10 Pro Fold) kernel with the Laguna GPU drivers built in
+# its tree: the arm64 Image, every module of the same build (powervr.ko and
+# clk-lga-gpu-pf-state.ko included) and PAIR, which names that build. Until
+# Laguna is on the published omamobile branch (R-012) this is not
+# linux-omamobile, which packs published releases only; it provides and
+# conflicts with it.
+#
+# Nothing compiles here: `./stage KERNEL_OUT` copies a finished build of a
+# Rango tag (rango-tested/laguna-*) into prebuilt/. pkgver comes from the
+# version file, the tag from the staged SOURCE.
+#
+# No partition is written by this package. The boot image is flashed by a
+# guarded device step; the Image is kept outside usr/lib/modules/*/vmlinuz on
+# purpose, so no boot-image or initramfs hook reacts to it. The device tree
+# is the one in vendor_kernel_boot, so no DTBs are shipped.
+_prebuilt=${LINUX_LAGUNA_PREBUILT:-${startdir:-.}/prebuilt}
+pkgname=linux-omamobile-laguna
+pkgver=$(cat "${startdir:-.}/version")
+pkgrel=1
+pkgdesc="The Rango kernel's Image and modules, with the Laguna PowerVR and PFSM drivers built in tree (no boot images, no DTBs)"
+arch=(aarch64)
+url="https://github.com/DominicBoettger/linux-omamobile"
+license=(GPL-2.0-only)
+depends=(kmod)
+provides=(linux-omamobile)
+conflicts=(linux-omamobile)
+makedepends=(zstd)
+checkdepends=(zstd)
+# The Image is not ELF and the modules stay as built; no debug package
+options=(!strip !debug)
+
+check() {
+  "$startdir/test/all"
+}
+
+package() {
+  "$startdir/install" "$pkgdir" "$_prebuilt"
+}

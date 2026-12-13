@@ -84,6 +84,8 @@ Item {
         textFormat: Text.PlainText
         text: (widget.percent >= 0 ? widget.percent + "%" : "–") + (widget.charging && !widget.full ? " 󱐋" : "")
         color: widget.home ? widget.home.foreground : "white"
+        style: Text.Raised
+        styleColor: Qt.rgba(0, 0, 0, 0.55)
         font.family: Style.font.family
         font.pixelSize: Style.font.displayLarge
       }
@@ -91,6 +93,8 @@ Item {
         textFormat: Text.PlainText
         text: widget.detail
         color: widget.home ? widget.home.dimForeground : "white"
+        style: Text.Raised
+        styleColor: Qt.rgba(0, 0, 0, 0.55)
         font.family: Style.font.family
         font.pixelSize: Style.font.body
       }
@@ -108,6 +112,8 @@ Item {
       textFormat: Text.PlainText
       text: widget.percent >= 0 ? widget.percent + "%" : "–"
       color: widget.home ? widget.home.foreground : "white"
+      style: Text.Raised
+      styleColor: Qt.rgba(0, 0, 0, 0.55)
       font.family: Style.font.family
       font.pixelSize: Style.font.heading
     }

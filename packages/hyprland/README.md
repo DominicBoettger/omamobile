@@ -15,6 +15,7 @@ reported the screen off, but the CRTC never turned off. See
 | `0001-dpms-keep-retrying-a-refused-dpms-commit.patch` | The Omamobile change to `src/output/Monitor.cpp` |
 | `0002-render-hold-the-last-frame-across-a-rotation.patch` | The Omamobile change to `src/render/Renderer.cpp` and `src/render/OpenGL.cpp` (the rotation hold, below) |
 | `0003-session-lock-configure-the-lock-surface-on-a-turn.patch` | The Omamobile change to `src/protocols/SessionLock.cpp` and `SessionLock.hpp` (a turned monitor configures its lock surface, below) |
+| `0004-monitor-handoff-suppress-zero-output.patch` | Opted-in monitor handoff ("overlap the announcement, not the hardware") for dual-DSI panel switching (below) |
 
 ## What differs from Omarchy's `hyprland` 0.57.0-2
 
@@ -48,6 +49,37 @@ reported the screen off, but the CRTC never turned off. See
   no longer the one it was last told. A turn made while the display is off
   is applied by Hyprland at the next wake, and the lock surface is
   configured then. Hyprland's main branch had the same gap on 2026-11-13.
+- Monitor handoff (`0004`). Dual-DSI folding devices backed by a single shared
+  display controller (`dc9x00_drv.c`, which requires `active_mask == 0` before
+  switching DSI outputs) must disable the outgoing DSI connector before
+  enabling the incoming one. Without handoff coordination, that non-overlapping
+  DRM transition exposes a brief `0`-output state: `CFallbackStateKeeper` can
+  spawn a `1920x1080` `FALLBACK` monitor (triggering `GBM: Failed to allocate
+  a GBM buffer: bo null` `SIGABRT` in `Render::IFramebuffer::alloc` on PowerVR),
+  `IHyprRenderer::renderLockscreen` flashes `lockdead.png` (`:(`) when locked,
+  and `CProtocolManager` sends `wl_global_remove` for the old `wl_output`
+  before announcing the replacement `wl_output` (causing Qt/Quickshell to log
+  `There are no outputs - creating placeholder screen` and rebuild its UI).
+  When opted in via `hl.monitor({ ..., handoff = true })` or
+  `OMAMOBILE_MONITOR_HANDOFF=1` (`omamobile-device-rango`), `0004` keeps DRM
+  hardware strictly non-overlapping (`dc9x00` `active_mask == 0` preserved by
+  always disabling outgoing outputs before configuring/enabling incoming ones
+  in `CMonitorRuleManager::ensureMonitorStatus()`), while overlapping the
+  compositor/Wayland announcement:
+  - suppresses `1920x1080` `FALLBACK` creation during the active handoff window;
+  - defers `retireOutputGlobal(old)` (`wl_global_remove`) until the replacement
+    output's `wl_output` global is created and announced;
+  - re-attaches active session-lock surfaces directly to the incoming output
+    (updating fractional scale and configure size) and suppresses `lockdead`
+    behind the opaque black session-lock primer across a bounded grace window
+    until the lock surface commits on the new output;
+  - enforces a `2000 ms` bounded safety timer so cleanup, fallback, and
+    lockdead still recover if no replacement output arrives. Normal desktop and
+    single-monitor disconnects are unchanged.
+- `0.57.2-2.1`: bumped `pkgver` from `0.57.0` to `0.57.2` (tag `v0.57.2`,
+  commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`), set `pkgrel=2.1` to sort
+  above Arch Linux ARM's `0.57.2-2`, and verified all seven patches apply cleanly
+  with `--fuzz=0`.
 - `pkgrel=3.4`: the higher of Omarchy's (0.57.0-2) and Arch Linux ARM's
   (`extra/hyprland` 0.57.0-3, a rebuild for aquamarine 0.16.0 and
   hyprgraphics 0.6.0) release, plus `.1`, so it sorts above both; `.2` for

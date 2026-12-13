@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: MIT
+# Keep Omarchy's scale sync from rewriting a managed Rango panel.
+# The device and user monitor rules own both sides of the fold.
+--- a/bin/omarchy-hyprland-monitor-clamshell
++++ b/bin/omarchy-hyprland-monitor-clamshell
+@@ -191,2 +191,8 @@
+   [[ -n $INTERNAL ]] || return 0
++  # The Rango handoff owns both panels, including the interval when
++  # neither is enabled. Replaying a laptop rule here can undo the fold.
++  if [[ ${OMAMOBILE_MONITOR_HANDOFF:-} == 1 &&
++        ( $INTERNAL == DSI-1 || $INTERNAL == DSI-2 ) ]]; then
++    return 0
++  fi
+   local configured_scale

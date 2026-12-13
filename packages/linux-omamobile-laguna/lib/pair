@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: MIT
+# PAIR, the record the kernel build writes about itself, sourced by ./stage
+# and ./install. Every line is KEY=value; each key below appears exactly
+# once and no other key or text appears:
+#   RELEASE          the release (include/config/kernel.release)
+#   COMMIT           the source commit, 40 hex
+#   TAG              the Rango tag, rango-tested/laguna-*
+#   NOTES_SHA256     sha256 of vmlinux's .notes bytes (/sys/kernel/notes)
+#   BOOT_IMG_SHA256  sha256 of boot.img padded to the 64 MiB boot_b partition
+#   IMAGE_SHA256     sha256 of arch/arm64/boot/Image
+#   MODULES_SHA256   sha256 of modules-<release>.tar.zst
+PAIR_KEYS=(RELEASE COMMIT TAG NOTES_SHA256 BOOT_IMG_SHA256 IMAGE_SHA256 MODULES_SHA256)
+
+# pair_check FILE: exit status 0 if FILE is a well-formed PAIR, else a
+# message on stderr and 1
+pair_check() {
+  local file=$1 line key value n
+  [[ -f $file ]] || { echo "no $file" >&2; return 1; }
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^([A-Z0-9_]+)=(.*)$ ]] || { echo "$file: not a KEY=value line: '$line'" >&2; return 1; }
+    key=${BASH_REMATCH[1]}
+    [[ " ${PAIR_KEYS[*]} " == *" $key "* ]] || { echo "$file: unknown key $key" >&2; return 1; }
+  done < "$file"
+  for key in "${PAIR_KEYS[@]}"; do
+    n=$(grep -c "^$key=" "$file" || true)
+    [[ $n == 1 ]] || { echo "$file: $key appears $n times, not once" >&2; return 1; }
+    value=$(pair_value "$file" "$key")
+    case $key in
+      COMMIT) [[ $value =~ ^[0-9a-f]{40}$ ]] ;;
+      TAG) [[ $value =~ ^rango-tested/laguna-[a-z0-9][a-z0-9.-]*$ ]] ;;
+      *_SHA256) [[ $value =~ ^[0-9a-f]{64}$ ]] ;;
+      RELEASE) [[ -n $value ]] ;;
+    esac || { echo "$file: $key='$value' is malformed" >&2; return 1; }
+  done
+}
+
+# pair_value FILE KEY (after pair_check: the one value)
+pair_value() { sed -n "s/^$2=//p" "$1"; }
+
+# pair_artifacts FILE IMAGE MODULES: the Image and the modules archive are
+# the ones the build recorded
+pair_artifacts() {
+  local got
+  got=$(sha256sum < "$2" | cut -d' ' -f1)
+  [[ $got == "$(pair_value "$1" IMAGE_SHA256)" ]] || { echo "$2 is not the build's Image (PAIR IMAGE_SHA256)" >&2; return 1; }
+  got=$(sha256sum < "$3" | cut -d' ' -f1)
+  [[ $got == "$(pair_value "$1" MODULES_SHA256)" ]] || { echo "$3 is not the build's modules (PAIR MODULES_SHA256)" >&2; return 1; }
+}

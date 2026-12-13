@@ -56,6 +56,8 @@ Item {
       textFormat: Text.PlainText
       text: Qt.formatDateTime(clock.date, widget.timeFormat)
       color: widget.home ? widget.home.foreground : "white"
+      style: Text.Raised
+      styleColor: Qt.rgba(0, 0, 0, 0.55)
       font.family: Style.font.family
       font.pixelSize: Math.max(Style.font.display, Math.min(widget.height * 0.46, widget.width * 0.26))
       font.weight: Font.Light
@@ -70,6 +72,8 @@ Item {
       textFormat: Text.PlainText
       text: Qt.formatDateTime(clock.date, widget.config.dateFormat || "dddd d MMMM")
       color: widget.home ? widget.home.dimForeground : "white"
+      style: Text.Raised
+      styleColor: Qt.rgba(0, 0, 0, 0.55)
       font.family: Style.font.family
       font.pixelSize: Style.font.heading
       elide: Text.ElideRight

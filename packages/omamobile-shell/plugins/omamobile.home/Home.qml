@@ -60,8 +60,10 @@ Item {
   // ---------------------------------------------------------------- look
 
   readonly property color foreground: Commons.Color.menu.text
-  readonly property color dimForeground: Util.alpha(Commons.Color.menu.text, 0.68)
-  readonly property color cardColor: Util.alpha(Commons.Color.menu.background, 0.8)
+  readonly property color dimForeground: Util.alpha(Commons.Color.menu.text, 0.72)
+  readonly property color cardColor: Util.alpha(Commons.Color.popups.background, 0.56)
+  readonly property color cardBorderColor: Util.alpha(Commons.Color.foreground, 0.14)
+  readonly property color scrimColor: Util.alpha(Commons.Color.popups.background, 0.36)
   readonly property int touch: Math.max(44, Style.space(44))
   readonly property int gap: Style.spacing.md
 
@@ -473,13 +475,12 @@ Item {
 
   // ---------------------------------------------------------------- landscape (TOUCH-PLAN 2.4)
 
-  // A page wider than tall (the phone on its side, Hyprland transform 1 or
-  // 3) shows the layout turned with it: columns and rows swap, and each
-  // item's place and box turn too, kept to its size in pixels and to its
-  // limits (HomeModel.transposeLayout). `layout` and the file stay portrait;
-  // the view derives this and never saves it. Edit mode moves and resizes on
-  // the portrait grid, so it waits for portrait; the sheets still open.
-  readonly property bool landscape: owlPageWidth > owlPagerHeight
+  // A genuinely wide landscape screen (a slab phone turned sideways, aspect >= 1.35)
+  // shows the layout turned with it: columns and rows swap, and each item's
+  // place and box turn too, kept to its size in pixels and to its limits
+  // (HomeModel.transposeLayout). Uses the full screen aspect so overlays like
+  // the OSK or Voice bar never flip an unfolded foldable (~1.1) sideways.
+  readonly property bool landscape: owlScreenHeight > 0 && owlScreenWidth >= owlScreenHeight * 1.35
   readonly property var viewLayout: landscape
     ? HomeModel.transposeLayout(layout, userCatalog, { portrait: [owlShortSide, owlPortraitPagerHeight], landscape: [owlPageWidth, owlPagerHeight] })
     : layout
@@ -1513,18 +1514,21 @@ Item {
     height: Math.max(limits.minH * owner.cellH, Math.min(limits.maxH * owner.cellH, modelData.h * owner.cellH + growY))
     z: dragging || resizing ? 20 : 1
 
-    // The widget's card. Plain and opaque enough to read on any wallpaper;
-    // no blur or shadow, to keep the 120 Hz panel smooth. Its corners are
-    // Omarchy's (Style.cornerRadius, Hyprland's rounding: square by
-    // default, as the lock, the shade and the keypad), not a rounding of
-    // our own.
+    readonly property bool framelessWidget: cell.isWidget && !root.editing && !!cell.modelData
+      && (cell.modelData.type === "clock" || cell.modelData.type === "battery")
+
+    // Core Clock and Battery render as pure frameless typography floating over
+    // Omarchy's wallpaper; interactive/data widgets use translucent tinted glass
+    // with a subtle hairline border.
     Rectangle {
       id: card
       anchors.fill: parent
       anchors.margins: root.gap
-      visible: cell.isWidget
+      visible: cell.isWidget && !cell.framelessWidget
       radius: Style.cornerRadius
       color: root.cardColor
+      border.width: 1
+      border.color: root.cardBorderColor
     }
 
     // The widget's inside is clipped to the card. Square, the plain clip is

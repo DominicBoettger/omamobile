@@ -1,0 +1,15 @@
+[Unit]
+Description=Laguna Hyprland desktop session on tty1
+Wants=user-runtime-dir@0.service user@0.service
+After=dbus.service systemd-user-sessions.service user-runtime-dir@0.service user@0.service seatd.service polkit.service upower.service NetworkManager.service
+Requires=seatd.service
+
+[Service]
+ExecStart=/usr/local/bin/laguna-hyprland-session
+TTYPath=/dev/tty1
+StandardInput=tty
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
