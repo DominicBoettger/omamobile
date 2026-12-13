@@ -9,17 +9,38 @@ post_upgrade() {
   post_install
 }
 
+# Prints 1 if pacman's keyring holds the key, 0 if it does not; fails if
+# the keyring cannot be read (that is not "absent").
+_rango_dev_present() {
+  local listing
+  listing=$(gpg --homedir /etc/pacman.d/gnupg --batch --no-tty --with-colons --list-keys 2>/dev/null) || return 1
+  awk -F: -v fpr="$1" '$1 == "fpr" && $10 == fpr { n++ } END { print (n ? 1 : 0) }' <<<"$listing"
+}
+
+_rango_dev_error() {
+  echo "==> ERROR: $1" >&2
+  echo "==> ERROR: check by hand: pacman-key --list-keys $2; delete with: pacman-key --delete $2" >&2
+}
+
 post_remove() {
   # The key is trusted only through this package: without it, pacman
   # asks about rango-dev signatures again, as before the install. A key
   # that stays behind would stay trusted, so that is an error, not a
-  # warning.
-  local fpr=3D72192FA0C2F8D1827C0170C1496722ADE4AB29
+  # warning; so is a keyring that cannot be read.
+  local fpr=3D72192FA0C2F8D1827C0170C1496722ADE4AB29 present
   [[ -d /etc/pacman.d/gnupg ]] || return 0
-  pacman-key --list-keys "$fpr" >/dev/null 2>&1 || return 0
-  if ! pacman-key --delete "$fpr" || pacman-key --list-keys "$fpr" >/dev/null 2>&1; then
-    echo "==> ERROR: the rango-dev key $fpr is still in pacman's keyring and still trusted." >&2
-    echo "==> ERROR: remove it by hand: pacman-key --delete $fpr" >&2
+  if ! present=$(_rango_dev_present "$fpr"); then
+    _rango_dev_error "pacman's keyring cannot be read: removal of the rango-dev key unverified, it may still be trusted." "$fpr"
+    return 1
+  fi
+  [[ $present == 1 ]] || return 0
+  pacman-key --delete "$fpr"
+  if ! present=$(_rango_dev_present "$fpr"); then
+    _rango_dev_error "pacman's keyring cannot be read after the delete: removal of the rango-dev key unverified." "$fpr"
+    return 1
+  fi
+  if [[ $present != 0 ]]; then
+    _rango_dev_error "the rango-dev key $fpr is still in pacman's keyring and still trusted." "$fpr"
     return 1
   fi
 }

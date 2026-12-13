@@ -25,6 +25,7 @@ master key (full validity) and sets the owner trust from
 `rango-dev-trusted` (`4`, marginal, as in `omamobile-trusted`).
 
 Removing the package deletes the key from pacman's keyring again; if that
-fails, the removal prints an error and the command to delete it by hand. To
+fails, or pacman's keyring cannot be read, the removal prints an error and
+the commands to check and delete it by hand. To
 retire the key while the package stays installed, put its fingerprint as
 a bare line into `rango-dev-revoked` and publish a new version.

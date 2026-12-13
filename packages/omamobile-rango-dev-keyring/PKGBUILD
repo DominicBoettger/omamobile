@@ -2,7 +2,7 @@
 # Maintainer: Dominic Böttger
 pkgname=omamobile-rango-dev-keyring
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=2
+pkgrel=3
 pkgdesc="The Rango development key, for pacman"
 arch=(any)
 url="https://github.com/derekross/omamobile"
