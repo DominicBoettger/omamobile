@@ -1,6 +1,6 @@
 # Rango armed test window per stream
 
-Pair 0.1.2-30 with d120 0.1.4-30 only. Keep the held preload. Every
+Pair 0.1.2-31 with d120 0.1.4-31 only. Keep the held preload. Every
 stream on the speaker route stays silent unless it was armed while it
 already ran: write `timing <generation>` or `tone <generation>` to the
 codec's `window` attribute, using the generation the attribute shows.
@@ -9,8 +9,10 @@ generation gets one arm, a DAPM power-down drops it, and the clock
 work consumes it. The arm is refused unless both clock works are still
 due more than 200 ms ahead, both sides are idle at gain 1 and 0 dB,
 EP1 and microphone input show fresh progress and the capture runs past
-the latest end of the window. A clock work more than 50 ms late opens
-no window. At most 16 windows open per boot, at least 2 s apart. A
+the latest end of the window. Each side's clock work is queued by an
+absolute BOOTTIME timer 3 s after its TDM clock started, not by a
+timer-wheel delay; a clock work more than 50 ms late still opens no
+window. At most 16 windows open per boot, at least 2 s apart. A
 timing window only checks the TDM setup, without PLAY or power. A tone
 window plays exactly one fixed tone with AMP enabled; all other
 publications are zeros. No normal playback is supported. Gain 1 and

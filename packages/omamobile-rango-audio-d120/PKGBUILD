@@ -2,18 +2,18 @@
 # Diagnostic only. Build from the Linux revision pinned in build-zero.
 pkgname=omamobile-rango-audio-d120
 pkgver=0.1.4
-pkgrel=30
+pkgrel=31
 pkgdesc="Rango explicitly armed test run and window per stream at gain 1"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(GPL-2.0-only)
-depends=(kmod 'omamobile-rango-audio=0.1.2-30')
+depends=(kmod 'omamobile-rango-audio=0.1.2-31')
 options=(!strip !debug)
 _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
 source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
-  a1d896bb242229841a892995a99b3b13326cdc0e77e407ac165bfe5f3db4342d
+  099d84203956d528733ed47582551c26b2d3793ee45d7ceed2b6edce892b5f7b
   bd83b7436f8ea668bd92ed21d23a655e81e333f30a75974e2423da53546980dd
   1b153ac60908ff0b756b269be17f80ee4382bb7d9c76737335effa492d115c0d
 )
