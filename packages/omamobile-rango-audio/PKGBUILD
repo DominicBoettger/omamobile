@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 pkgname=omamobile-rango-audio
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=29
+pkgrel=30
 pkgdesc="Rango explicitly armed test run and window per stream at gain 1"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"

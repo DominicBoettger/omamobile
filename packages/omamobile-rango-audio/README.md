@@ -1,6 +1,6 @@
 # Rango armed test window per stream
 
-Pair 0.1.2-29 with d120 0.1.4-29 only. Keep the held preload. Every
+Pair 0.1.2-30 with d120 0.1.4-30 only. Keep the held preload. Every
 stream on the speaker route stays silent unless it was armed while it
 already ran: write `timing <generation>` or `tone <generation>` to the
 codec's `window` attribute, using the generation the attribute shows.
@@ -69,7 +69,12 @@ the run's own records. Any other open is a probe, such as PipeWire's
 and WirePlumber's when the card registers: prepare, hw_free and close
 send no AoC command, START fails with -EPERM, and the last close
 returns the card to idle without using a run. A probe that leaves AoC
-state behind fails the card. The records of a finished run
+state behind fails the card. In a run, a second prepare of the capture
+before its start (alsa-lib prepares in hw_params, PipeWire again before
+its start) returns 0 without an AoC command when the capture still runs
+exactly as set up and its time limit is open; any other second capture
+prepare, and every one after the start, fails the run and tears the
+capture down. The records of a finished run
 stay locked until its number is written to the platform device's `run`
 attribute; until then a new open fails with -EBUSY. A run that leaves
 an error, a shutdown obligation or a truncated trace fails the card

@@ -6,7 +6,7 @@ set -euo pipefail
 linux=$(realpath -e "$1")
 build=$(realpath -e "$2")
 src=$(realpath -e "$build/source")
-rev=0d3107fdb8747d048dfefc40956c47026711c1c2
+rev=0560db2518eea9f598c17b9b8dbd19f395b3ee7d
 [[ $(git -C "$src" rev-parse HEAD) == 1e229261f87234c2ac5b49cb160012c870ada903 ]]
 (cd "$build" && sha256sum --strict -c - <<'SUM'
 fe599ad8149c978c287bd6fe28d42d0edf2a39f3c59f444b89c92ee5887ac027  .config
