@@ -12,8 +12,27 @@ import time
 
 EXE = Path("/usr/lib/omamobile/rango-powervr-session/Hyprland")
 DRM = Path("/sys/class/drm")
-SYSFS = DRM / "card0/device"
-DSI = (DRM / "card0-DSI-1", DRM / "card0-DSI-2")
+DRIVER = Path("/sys/bus/platform/drivers/dc9x00")
+
+
+def display():
+    """Return the DRM card of the one device bound to dc9x00.
+
+    The card index is not fixed: it follows probe order, and the display
+    controller can bind after the GPU (card1 under a devicetree whose
+    suppliers load late).
+    """
+    driver = DRIVER.resolve(strict=True)
+    devices = [entry.resolve(strict=True) for entry in DRIVER.iterdir()
+               if entry.is_symlink() and (entry / "driver").is_symlink()
+               and (entry / "driver").resolve() == driver]
+    if len(devices) != 1:
+        raise ValueError("no single dc9x00 device")
+    cards = [card for card in DRM.glob("card*")
+             if card.name[4:].isdecimal() and (card / "device").resolve() == devices[0]]
+    if len(cards) != 1:
+        raise ValueError("no single dc9x00 card")
+    return cards[0]
 
 
 @dataclass(frozen=True)
@@ -23,10 +42,11 @@ class Sample:
     start_ticks: int
     enabled: tuple[bool, bool]
     te: tuple[int, int]
+    card: str = ""
 
     @property
     def identity(self):
-        return self.pid, self.start_ticks, self.enabled
+        return self.pid, self.start_ticks, self.enabled, self.card
 
 
 def classify(samples):
@@ -73,13 +93,17 @@ def compositor():
 
 def sample():
     identity = compositor()
-    before = tuple((path / "dpms").read_text().strip() for path in DSI)
-    te = tuple(map(int, (SYSFS / "te_counts").read_text().split()))
-    after = tuple((path / "dpms").read_text().strip() for path in DSI)
-    if (len(te) != 2 or any(count < 0 for count in te) or before != after or
-            any(state not in ("On", "Off") for state in before) or compositor() != identity):
+    card = display()
+    connectors = tuple(DRM / f"{card.name}-DSI-{n}" for n in (1, 2))
+    before = tuple((path / "dpms").read_text().strip() for path in connectors)
+    te = tuple(map(int, (card / "device" / "te_counts").read_text().split()))
+    after = tuple((path / "dpms").read_text().strip() for path in connectors)
+    if (display() != card or len(te) != 2 or any(count < 0 for count in te) or
+            before != after or any(state not in ("On", "Off") for state in before) or
+            compositor() != identity):
         raise ValueError("display or compositor changed during sample")
-    return Sample(time.monotonic(), *identity, tuple(state == "On" for state in before), te)
+    return Sample(time.monotonic(), *identity, tuple(state == "On" for state in before), te,
+                  card.name)
 
 
 def process_stat(pid):

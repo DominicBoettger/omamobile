@@ -6,6 +6,54 @@ set -euo pipefail
 exec > >(/usr/bin/systemd-cat -t rango-normal-start) 2>&1
 
 profile=/usr/lib/omamobile/rango-powervr-session
+
+# SDDM can start this session before the display controller and the GPU
+# have bound: with devicetree suppliers whose drivers load later, the
+# driver core defers the dc9x00 probe (up to its 10 s deferred-probe
+# timeout), and the card index then follows probe order. Wait, bounded,
+# for the devices the preflight needs instead of falling back for a device
+# that is about to appear. The software session needs the same KMS card.
+drm_devices() {
+    local drm=/sys/class/drm dev=/dev/dri path card driver
+    kms=0
+    render=0
+    for path in "$drm"/card*-DSI-1; do
+        [[ -d $path ]] || continue
+        card=${path##*/}
+        card=${card%-DSI-1}
+        [[ -c $dev/$card && -d $drm/$card-DSI-2 ]] || continue
+        driver=$(readlink -f "$drm/$card/device/driver" || :)
+        [[ ${driver##*/} == dc9x00 ]] && kms=$((kms + 1))
+    done
+    for path in "$drm"/renderD*; do
+        [[ -c $dev/${path##*/} ]] || continue
+        driver=$(readlink -f "$path/device/driver" || :)
+        [[ ${driver##*/} == powervr ]] && render=$((render + 1))
+    done
+    return 0
+}
+
+# Boot-time clock (monotonic, in 10 ms steps); the wall clock can step
+# at boot when time synchronises.
+uptime_cs() { local up rest; read -r up rest </proc/uptime; printf '%s' "$((10#${up/./}))"; }
+wait_start=$(uptime_cs)
+for (( try = 0; ; try++ )); do
+    drm_devices
+    waited_ms=$(( ($(uptime_cs) - wait_start) * 10 ))
+    if (( kms == 1 && render >= 1 )); then
+        printf 'RANGO_AUTO_DRM_READY waited_ms=%d\n' "$waited_ms"
+        break
+    fi
+    # More than one candidate does not resolve by waiting; the preflight
+    # refuses it.
+    if (( kms > 1 || try >= 150 )); then
+        printf 'RANGO_AUTO_DRM_WAIT_END waited_ms=%d kms=%d render=%d\n' \
+            "$waited_ms" "$kms" "$render"
+        break
+    fi
+    sleep .2
+done
+
 if ! "$profile/preflight" >/dev/null; then
     printf '%s\n' RANGO_AUTO_SOFTWARE_PREFLIGHT_FALLBACK
     exec /usr/bin/uwsm start -g -1 -e -D Hyprland hyprland.desktop

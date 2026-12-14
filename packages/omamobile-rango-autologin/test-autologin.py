@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 """Offline tests for omamobile-rango-autologin. Run: python3 -B test-autologin.py"""
+import contextlib
 import importlib.util
 import os
 from pathlib import Path
@@ -64,6 +65,178 @@ class Witness(unittest.TestCase):
         late = samples([(0, 0)] * 10, start=early[-1].when + 2.0)
         late = [W.Sample(s.when, s.pid, s.start_ticks, s.enabled, early[-1].te) for s in late]
         self.assertEqual(W.classify(early + late), "inconclusive")
+
+
+def drm_tree(base, layout, nodes=True):
+    """Build a sysfs/devfs stand-in: layout = [(card index, driver, connectors)]."""
+    drm, dev, drivers = base / "class/drm", base / "dev/dri", base / "bus/platform/drivers"
+    for path in (drm, dev, drivers):
+        path.mkdir(parents=True, exist_ok=True)
+    for index, driver, connectors in layout:
+        device = base / "devices" / f"{driver}-{index}"
+        device.mkdir(parents=True)
+        (drivers / driver).mkdir(exist_ok=True)
+        (device / "driver").symlink_to(drivers / driver)
+        (drivers / driver / device.name).symlink_to(device)
+        if not (drivers / driver / "module").is_symlink():
+            (drivers / driver / "module").symlink_to(base / "devices")
+        name = f"card{index}" if driver != "powervr" else f"renderD{128 + index}"
+        node = drm / name
+        node.mkdir()
+        (node / "device").symlink_to(device)
+        if nodes:
+            (dev / name).symlink_to("/dev/null")  # a character device
+        for n in range(1, connectors + 1):
+            connector = drm / f"{name}-DSI-{n}"
+            connector.mkdir()
+            (connector / "dpms").write_text(("Off", "On")[n - 1])
+        (device / "te_counts").write_text("0 0")
+    return drm, dev, drivers
+
+
+class Devices(unittest.TestCase):
+    """The launcher's bounded wait counts the devices the preflight needs."""
+    text = (HERE / "omarchy-rango-auto").read_text()
+
+    def count(self, layout, nodes=True):
+        function = re.search(r"^drm_devices\(\) \{\n.*?^\}\n", self.text, re.M | re.S).group(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            drm, dev, _ = drm_tree(Path(tmp), layout, nodes)
+            function = function.replace("local drm=/sys/class/drm dev=/dev/dri",
+                                        f"local drm={drm} dev={dev}")
+            out = subprocess.run(["bash", "-euo", "pipefail", "-c",
+                                  function + 'drm_devices; printf "%s %s" "$kms" "$render"'],
+                                 capture_output=True, text=True, check=True).stdout
+        return tuple(map(int, out.split()))
+
+    def test_display_first(self):
+        self.assertEqual(self.count([(0, "dc9x00", 2), (0, "powervr", 0)]), (1, 1))
+
+    def test_display_bound_after_the_gpu(self):
+        self.assertEqual(self.count([(0, "panfrost", 0), (1, "dc9x00", 2), (0, "powervr", 0)]), (1, 1))
+
+    def test_display_not_bound_yet(self):
+        self.assertEqual(self.count([(0, "powervr", 0)]), (0, 1))
+
+    def test_gpu_not_bound_yet(self):
+        self.assertEqual(self.count([(0, "dc9x00", 2)]), (1, 0))
+
+    def test_one_connector_is_not_the_panel_pair(self):
+        self.assertEqual(self.count([(0, "dc9x00", 1), (0, "powervr", 0)]), (0, 1))
+
+    def test_other_driver_with_two_connectors(self):
+        self.assertEqual(self.count([(0, "simpledrm", 2), (0, "powervr", 0)]), (0, 1))
+
+    def test_two_display_cards(self):
+        self.assertEqual(self.count([(0, "dc9x00", 2), (1, "dc9x00", 2), (0, "powervr", 0)]), (2, 1))
+
+    def test_missing_device_nodes(self):
+        self.assertEqual(self.count([(0, "dc9x00", 2), (0, "powervr", 0)], nodes=False), (0, 0))
+
+    def wait(self, layout, appear_after=None, bound=None):
+        """Run the wait block; the panel card appears after N sleeps."""
+        block = re.search(r"^drm_devices\(\) \{\n.*?^done\n", self.text, re.M | re.S).group(0)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            drm, dev, _ = drm_tree(base / "now", layout)
+            late = base / "late"
+            block = block.replace("local drm=/sys/class/drm dev=/dev/dri",
+                                  f"local drm={drm} dev={dev}")
+            if appear_after is not None:
+                drm_tree(late, [(1, "dc9x00", 2)])
+                hook = (f'sleep() {{ slept=$((slept + 1)); if (( slept == {appear_after} )); then '
+                        f'cp -a {late}/devices/. {base}/now/devices/; '
+                        f'cp -a {late}/class/drm/. {drm}/; cp -a {late}/dev/dri/. {dev}/; fi; }}\n')
+            else:
+                hook = "sleep() { slept=$((slept + 1)); }\n"
+            if bound is not None:
+                block = block.replace("try >= 150", f"try >= {bound}")
+            out = subprocess.run(["bash", "-euo", "pipefail", "-c", "slept=0\n" + hook + block +
+                                  'echo "SLEPT=$slept"'],
+                                 capture_output=True, text=True, check=True).stdout
+        return out
+
+    def test_ready_at_once(self):
+        out = self.wait([(0, "dc9x00", 2), (0, "powervr", 0)])
+        self.assertRegex(out, r"^RANGO_AUTO_DRM_READY waited_ms=\d+\nSLEPT=0\n$")
+
+    def test_display_appears_late(self):
+        out = self.wait([(0, "powervr", 0)], appear_after=3)
+        self.assertRegex(out, r"^RANGO_AUTO_DRM_READY waited_ms=\d+\nSLEPT=3\n$")
+
+    def test_two_cards_end_the_wait_at_once(self):
+        out = self.wait([(0, "dc9x00", 2), (1, "dc9x00", 2), (0, "powervr", 0)])
+        self.assertRegex(out, r"^RANGO_AUTO_DRM_WAIT_END waited_ms=\d+ kms=2 render=1\nSLEPT=0\n$")
+
+    def test_timeout_names_what_is_missing(self):
+        out = self.wait([(0, "powervr", 0)], bound=4)
+        self.assertRegex(out, r"^RANGO_AUTO_DRM_WAIT_END waited_ms=\d+ kms=0 render=1\nSLEPT=4\n$")
+
+    def test_wait_is_bounded_and_logged(self):
+        self.assertIn("try >= 150", self.text)
+        self.assertIn("sleep .2", self.text)
+        self.assertIn("kms > 1 || try >= 150", self.text)
+        self.assertIn("RANGO_AUTO_DRM_READY waited_ms=", self.text)
+        self.assertIn("RANGO_AUTO_DRM_WAIT_END waited_ms=", self.text)
+        self.assertLess(self.text.index("RANGO_AUTO_DRM_WAIT_END"),
+                        self.text.index('"$profile/preflight"'))
+
+    def test_wait_uses_the_boot_clock(self):
+        self.assertIn("</proc/uptime", self.text)
+        self.assertNotIn("EPOCHREALTIME", self.text)
+
+
+class WitnessCard(unittest.TestCase):
+    """The witness finds the panel's card by the device bound to dc9x00."""
+
+    def observe(self, layout, appear_at=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            clock = {"t": 0.0}
+            counters = []
+
+            def populate():
+                drm, _, _ = drm_tree(base, layout)
+                counters.extend(p for p in (base / "devices").glob("*/te_counts"))
+
+            def sleep(dt):
+                clock["t"] += dt
+                if appear_at is not None and clock["t"] == appear_at:
+                    populate()
+                for path in counters:
+                    path.write_text(f"0 {int(clock['t'] * 60)}")
+
+            if appear_at is None:
+                populate()
+            else:
+                for path in (base / "class/drm", base / "bus/platform/drivers/dc9x00"):
+                    path.mkdir(parents=True)
+            module = load_witness()
+            module.DRM = base / "class/drm"
+            module.DRIVER = base / "bus/platform/drivers/dc9x00"
+            module.compositor = lambda: (100, 42)
+            module.time = type("Clock", (), {"monotonic": staticmethod(lambda: clock["t"]),
+                                             "sleep": staticmethod(sleep)})
+            with open(os.devnull, "w") as sink, contextlib.redirect_stdout(sink):
+                return module.observe(20)
+
+    def test_card0(self):
+        self.assertEqual(self.observe([(0, "dc9x00", 2)]), ("advancing", 0))
+
+    def test_card1_after_another_card(self):
+        self.assertEqual(self.observe([(0, "panfrost", 0), (1, "dc9x00", 2)]), ("advancing", 0))
+
+    def test_card10_appears_late(self):
+        self.assertEqual(self.observe([(10, "dc9x00", 2)], appear_at=10), ("advancing", 0))
+
+    def test_missing_connector(self):
+        self.assertEqual(self.observe([(0, "dc9x00", 1)]), ("inconclusive", 43))
+
+    def test_other_driver(self):
+        self.assertEqual(self.observe([(0, "simpledrm", 2)]), ("inconclusive", 43))
+
+    def test_two_display_devices(self):
+        self.assertEqual(self.observe([(0, "dc9x00", 2), (1, "dc9x00", 2)]), ("inconclusive", 43))
 
 
 class Launcher(unittest.TestCase):

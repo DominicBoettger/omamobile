@@ -12,22 +12,32 @@ automatically.
 `/usr/lib/omamobile/rango-autologin/omarchy-rango-auto` logs to the journal
 tag `rango-normal-start`.
 
-1. **Preflight.** It runs `/usr/lib/omamobile/rango-powervr-session/preflight`
+1. **Devices.** It waits, up to 30 seconds, until exactly one DRM card
+   driven by `dc9x00` has both panel connectors and a `powervr` render
+   node exists. The display controller can bind late (deferred probe), and
+   its card index follows probe order. It logs
+   `RANGO_AUTO_DRM_READY waited_ms=N`, or
+   `RANGO_AUTO_DRM_WAIT_END waited_ms=N kms=K render=R` when the wait
+   ends without them (timeout, or more than one candidate card), and goes
+   on to the preflight either way.
+2. **Preflight.** It runs `/usr/lib/omamobile/rango-powervr-session/preflight`
    (package `omamobile-rango-powervr-session`). When the preflight refuses
    (another kernel, no GPU preparation in this boot, the profile is
    missing), it logs `RANGO_AUTO_SOFTWARE_PREFLIGHT_FALLBACK` and starts
    the stock session: `uwsm start -g -1 -e -D Hyprland hyprland.desktop`.
-2. **Running session.** If a graphical session is already running or
+3. **Running session.** If a graphical session is already running or
    stopping, it exits without starting another one.
-3. **PowerVR start.** Otherwise it logs `RANGO_AUTO_POWERVR` and starts the
+4. **PowerVR start.** Otherwise it logs `RANGO_AUTO_POWERVR` and starts the
    profile with `OMAMOBILE_RANGO_NATIVE_120=0` (60 Hz).
-4. **Display check.** `startup-display-witness.py` samples the panels' TE
-   counters for up to 20 seconds, then logs its verdict:
+5. **Display check.** `startup-display-witness.py` samples the panels' TE
+   counters for up to 20 seconds, then logs its verdict. It finds the
+   panel's card through the device bound to `dc9x00`, not by a fixed card
+   index:
    - `advancing`: the panel is counting frames;
    - `stalled`: the panel stopped for 8 seconds. The witness stops the
      launcher, which logs `RANGO_AUTO_SOFTWARE_DISPLAY_FALLBACK` and starts
      the software session once the old session has gone.
-5. **Early exit.** A compositor that exits with an error within 25 seconds
+6. **Early exit.** A compositor that exits with an error within 25 seconds
    leads to `RANGO_AUTO_SOFTWARE_EARLY_EXIT_FALLBACK` and the software
    session.
 
