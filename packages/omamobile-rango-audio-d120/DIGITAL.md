@@ -1,6 +1,6 @@
 # Rango armed test window per stream
 
-Pair 0.1.2-28 with d120 0.1.4-28 only. Keep the held preload. Every
+Pair 0.1.2-29 with d120 0.1.4-29 only. Keep the held preload. Every
 stream on the speaker route stays silent unless it was armed while it
 already ran: write `timing <generation>` or `tone <generation>` to the
 codec's `window` attribute, using the generation the attribute shows.
@@ -61,8 +61,15 @@ No retry, unload, automatic recovery or test of protection under load.
 
 ## Diagnostic capture and runs
 
-One run is one playback and one capture stream. The first open starts
-a run and resets only its own records. The records of a finished run
+One run is one playback and one capture stream. A run starts only at
+the first open after `arm <n>` was written to the platform device's
+`run` attribute (root), n being the next run number, within 2 s and
+only while the card is idle with nothing open; that open resets only
+the run's own records. Any other open is a probe, such as PipeWire's
+and WirePlumber's when the card registers: prepare, hw_free and close
+send no AoC command, START fails with -EPERM, and the last close
+returns the card to idle without using a run. A probe that leaves AoC
+state behind fails the card. The records of a finished run
 stay locked until its number is written to the platform device's `run`
 attribute; until then a new open fails with -EBUSY. A run that leaves
 an error, a shutdown obligation or a truncated trace fails the card
