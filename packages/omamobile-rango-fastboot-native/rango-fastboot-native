@@ -24,21 +24,21 @@ TTY = "/dev/ttyGS0"
 CONSOLE_CGROUP = f"0::/system.slice/{CONSOLE}"
 RUN = Path("/run/rango-fastboot-native")
 STATE = RUN / "root.json"
-# The paired builds' kernel notes: K2.1, the d120 kernel built in tree
-# with the cleaned GPU series and the TPU thermal status fix
-# (rango-tested/laguna-k2-2, boot.img 3cf40b1e), and K2.2, K2.1 with the
-# display bandwidth votes and the generic TMU missing-sample rule
-# (rango-tested/laguna-k2-3-2, boot.img e3c52458).
-# Both, so that this release goes on under K2.1 before the K2.2 step and
-# keeps its way back open; a later release keeps only K2.2's.
+# The paired builds' kernel notes: K2.2, the d120 kernel built in tree
+# with the cleaned GPU series, the thermal fixes and the display bandwidth
+# votes (rango-tested/laguna-k2-3-2, boot.img e3c52458), and K2.3, K2.2
+# with the DPU QoS box driver (rango-tested/laguna-k2-4, boot.img
+# 2a87efde).
+# Both, so that this release goes on under K2.2 before the K2.3 step and
+# keeps its way back open; a later release keeps only K2.3's.
 PAIRED_NOTES = (
     bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-        "00040000001400000003000000474e550088affa143c5b0dc55796f59d5f99c438372fd5de"
+        "00040000001400000003000000474e55006c8f51449571ee289b257bee1ca6a2976d4a2768"
     ),
     bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-        "00040000001400000003000000474e55006c8f51449571ee289b257bee1ca6a2976d4a2768"
+        "00040000001400000003000000474e5500016ccf2b1735396ef319022f258fbdf9a717a0c8"
     ),
 )
 PSEUDO = frozenset({"binfmt_misc", "bpf", "cgroup2", "configfs", "debugfs", "devpts", "devtmpfs", "fusectl",
