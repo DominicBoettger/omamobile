@@ -32,6 +32,8 @@ K1_IMAGE = "12ffa285f9bcedf16362532837e103f7aa5deb45d2266ede62e62f6f5bf3fb3a"
 # K2 and its boot image, paired by 0.1.1-15 and -16 and refused now.
 K2_NOTES = bytes.fromhex((here / "kernel-laguna-k2-1.notes.hex").read_text())
 K2_IMAGE = "9c552b018ba2c9fe2bc3c926a00ddb7e3745ac01338a7352bc82d04142f51ea6"
+K22_OLD_NOTES = bytes.fromhex((here / "kernel-laguna-k2-3.notes.hex").read_text())
+K22_OLD_IMAGE = "c455b84900ee3920fdc689901e624cb37e3a86ae63fefcee77a7b0fcb5e65c66"
 # The d120 kernel and its boot image, paired by 0.1.1-13 and -14 and refused now.
 D120_NOTES = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
 D120_IMAGE = "4c490743241fd2a82c2a0f6bb769a50fe04808ffb1b8941971307401f9835016"
@@ -300,6 +302,10 @@ class BootReadyTests(unittest.TestCase):
             "K2 pair": lambda m: (m.values.update({"/sys/kernel/notes": K2_NOTES}), setattr(m, "boot_b", K2_IMAGE)),
             "K2 kernel, K2.1 image": lambda m: m.values.update({"/sys/kernel/notes": K2_NOTES}),
             "K2.1 kernel, K2 image": lambda m: setattr(m, "boot_b", K2_IMAGE),
+            # the superseded K2.2 pair that 0.1.1-17 accepted, whole or mixed
+            "K2.2-1 pair": lambda m: (m.values.update({"/sys/kernel/notes": K22_OLD_NOTES}), setattr(m, "boot_b", K22_OLD_IMAGE)),
+            "K2.2-1 kernel, K2.2 image": lambda m: m.values.update({"/sys/kernel/notes": K22_OLD_NOTES}),
+            "K2.2 kernel, K2.2-1 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K22_OLD_IMAGE)),
             # each paired kernel only with its own boot image
             "K2.1 kernel, K2.2 image": lambda m: setattr(m, "boot_b", code["PAIRED_BUILDS"][1][1]),
             "K2.2 kernel, K2.1 image": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}),
@@ -378,10 +384,10 @@ class BootReadyTests(unittest.TestCase):
 class PinTests(unittest.TestCase):
     def test_pins_match_the_helper_and_the_kernel_record(self):
         k21_notes = bytes.fromhex((here / "kernel-laguna-k2-2.notes.hex").read_text())
-        k22_notes = bytes.fromhex((here / "kernel-laguna-k2-3.notes.hex").read_text())
+        k22_notes = bytes.fromhex((here / "kernel-laguna-k2-3-2.notes.hex").read_text())
         self.assertEqual(code["PAIRED_BUILDS"], (
             (k21_notes, "3cf40b1e129f76e6ba19e111897e019f57daebb88167fa9c06543906c0281b87"),
-            (k22_notes, "c455b84900ee3920fdc689901e624cb37e3a86ae63fefcee77a7b0fcb5e65c66")))
+            (k22_notes, "e3c52458d2e6f7bf55ff9c2466ede32dc384290e18f504b1407ae2559138078c")))
         self.assertEqual(helper["PAIRED_NOTES"], tuple(paired for paired, _ in code["PAIRED_BUILDS"]))
         self.assertEqual(helper["BOOT_MARKERS"], (str(code["PENDING"]), str(code["READY"])))
 

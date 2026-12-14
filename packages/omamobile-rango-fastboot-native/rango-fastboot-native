@@ -27,7 +27,8 @@ STATE = RUN / "root.json"
 # The paired builds' kernel notes: K2.1, the d120 kernel built in tree
 # with the cleaned GPU series and the TPU thermal status fix
 # (rango-tested/laguna-k2-2, boot.img 3cf40b1e), and K2.2, K2.1 with the
-# display bandwidth votes (rango-tested/laguna-k2-3, boot.img c455b849).
+# display bandwidth votes and the generic TMU missing-sample rule
+# (rango-tested/laguna-k2-3-2, boot.img e3c52458).
 # Both, so that this release goes on under K2.1 before the K2.2 step and
 # keeps its way back open; a later release keeps only K2.2's.
 PAIRED_NOTES = (
@@ -37,7 +38,7 @@ PAIRED_NOTES = (
     ),
     bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-        "00040000001400000003000000474e5500ac70b6b0e2ca9533274c7dd8ee75302891144071"
+        "00040000001400000003000000474e55006c8f51449571ee289b257bee1ca6a2976d4a2768"
     ),
 )
 PSEUDO = frozenset({"binfmt_misc", "bpf", "cgroup2", "configfs", "debugfs", "devpts", "devtmpfs", "fusectl",

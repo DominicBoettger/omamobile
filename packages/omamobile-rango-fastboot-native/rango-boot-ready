@@ -44,8 +44,8 @@ COMPATIBLE = b"google,lga-rango\0google,lga\0"
 # The pair this package release belongs to, as in rango-fastboot-native: the
 # kernel's notes and the boot image that holds it: K2.1
 # (rango-tested/laguna-k2-2, GNU build ID 88affa143c5b0dc55796f59d5f99c438372fd5de,
-# boot.img 3cf40b1e) and K2.2 (rango-tested/laguna-k2-3, GNU build ID
-# ac70b6b0e2ca9533274c7dd8ee75302891144071, boot.img c455b849).
+# boot.img 3cf40b1e) and K2.2 (rango-tested/laguna-k2-3-2, GNU build ID
+# 6c8f51449571ee289b257bee1ca6a2976d4a2768, boot.img e3c52458).
 PAIRED_BUILDS = (
     (bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
@@ -53,8 +53,8 @@ PAIRED_BUILDS = (
     ), "3cf40b1e129f76e6ba19e111897e019f57daebb88167fa9c06543906c0281b87"),
     (bytes.fromhex(
         "0600000001000000000100004c696e7578000000000000000600000004000000010100004c696e7578000000000000"
-        "00040000001400000003000000474e5500ac70b6b0e2ca9533274c7dd8ee75302891144071"
-    ), "c455b84900ee3920fdc689901e624cb37e3a86ae63fefcee77a7b0fcb5e65c66"),
+        "00040000001400000003000000474e55006c8f51449571ee289b257bee1ca6a2976d4a2768"
+    ), "e3c52458d2e6f7bf55ff9c2466ede32dc384290e18f504b1407ae2559138078c"),
 )
 # omamobile-bootctl is built to accept this layout; the slot bytes follow
 # Google's boot-control HAL (see device/rango/FASTBOOT.md).

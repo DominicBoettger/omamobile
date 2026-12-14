@@ -18,13 +18,16 @@ boot = "bc5cda8f-1021-47d3-bcda-623718c4405f"
 class NotesPinTests(unittest.TestCase):
     def test_exact_paired_notes_preserve_guarded_slot_b_identity(self):
         # The paired kernels: K2.1 (rango-tested/laguna-k2-2, boot.img
-        # 3cf40b1e) and K2.2 (rango-tested/laguna-k2-3, boot.img c455b849).
+        # 3cf40b1e) and K2.2 (rango-tested/laguna-k2-3-2, boot.img e3c52458).
+        # The superseded K2.2 build that 0.1.1-17 paired (rango-tested/laguna-k2-3,
+        # boot.img c455b849) is refused, as are
         # K2 (boot.img 9c552b01) that 0.1.1-15 and -16 paired, K1 (boot.img
         # 12ffa285) that 0.1.1-14 and -15 paired, the d120 kernel (boot.img
         # 4c490743) that 0.1.1-13 and -14 paired and the d120 DSI kernel
         # (boot.img 1d342241) that 0.1.1-12 paired are refused.
         notes = bytes.fromhex((here / "kernel-laguna-k2-2.notes.hex").read_text())
-        k22_notes = bytes.fromhex((here / "kernel-laguna-k2-3.notes.hex").read_text())
+        k22_notes = bytes.fromhex((here / "kernel-laguna-k2-3-2.notes.hex").read_text())
+        k22_old_notes = bytes.fromhex((here / "kernel-laguna-k2-3.notes.hex").read_text())
         k2_notes = bytes.fromhex((here / "kernel-laguna-k2-1.notes.hex").read_text())
         k1_notes = bytes.fromhex((here / "kernel-laguna-k1-1.notes.hex").read_text())
         d120_notes = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
@@ -63,7 +66,7 @@ class NotesPinTests(unittest.TestCase):
             values[note_path] = k22_notes
             self.assertEqual(machine.identity(), boot)
             values[note_path] = notes
-            for other in (bytes.fromhex((here / "kernel-e28-test.notes.hex").read_text()), baseline_notes, old_d120_notes, neutral_notes, dsi_notes, d120_notes, k1_notes, k2_notes, notes[:-1], notes + b"\0", notes[:-1] + bytes([notes[-1] ^ 1]),
+            for other in (bytes.fromhex((here / "kernel-e28-test.notes.hex").read_text()), baseline_notes, old_d120_notes, neutral_notes, dsi_notes, d120_notes, k1_notes, k2_notes, k22_old_notes, notes[:-1], notes + b"\0", notes[:-1] + bytes([notes[-1] ^ 1]),
                           k22_notes[:-1] + bytes([k22_notes[-1] ^ 1])):
                 with self.subTest(notes=other.hex()):
                     values[note_path] = other
