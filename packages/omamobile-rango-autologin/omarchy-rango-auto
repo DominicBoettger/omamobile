@@ -10,9 +10,10 @@ profile=/usr/lib/omamobile/rango-powervr-session
 # SDDM can start this session before the display controller and the GPU
 # have bound: with devicetree suppliers whose drivers load later, the
 # driver core defers the dc9x00 probe (up to its 10 s deferred-probe
-# timeout), and the card index then follows probe order. Wait, bounded,
-# for the devices the preflight needs instead of falling back for a device
-# that is about to appear. The software session needs the same KMS card.
+# timeout), and the card index then follows probe order. Check up to 150
+# times, 0.2 s apart (about 30 s; the bound counts checks), for the devices
+# the preflight needs instead of falling back for a device that is about
+# to appear. The software session needs the same KMS card.
 drm_devices() {
     local drm=/sys/class/drm dev=/dev/dri path card driver
     kms=0
@@ -41,13 +42,13 @@ for (( try = 0; ; try++ )); do
     drm_devices
     waited_ms=$(( ($(uptime_cs) - wait_start) * 10 ))
     if (( kms == 1 && render >= 1 )); then
-        printf 'RANGO_AUTO_DRM_READY waited_ms=%d\n' "$waited_ms"
+        printf 'RANGO_DRM_READY waited_ms=%d\n' "$waited_ms"
         break
     fi
     # More than one candidate does not resolve by waiting; the preflight
     # refuses it.
     if (( kms > 1 || try >= 150 )); then
-        printf 'RANGO_AUTO_DRM_WAIT_END waited_ms=%d kms=%d render=%d\n' \
+        printf 'RANGO_DRM_WAIT_END waited_ms=%d kms=%d render=%d\n' \
             "$waited_ms" "$kms" "$render"
         break
     fi

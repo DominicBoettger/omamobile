@@ -12,14 +12,16 @@ automatically.
 `/usr/lib/omamobile/rango-autologin/omarchy-rango-auto` logs to the journal
 tag `rango-normal-start`.
 
-1. **Devices.** It waits, up to 30 seconds, until exactly one DRM card
-   driven by `dc9x00` has both panel connectors and a `powervr` render
+1. **Devices.** It checks, up to 150 times 0.2 seconds apart (about 30
+   seconds; the bound counts checks, not elapsed time), until exactly one
+   DRM card driven by `dc9x00` has both panel connectors and a `powervr` render
    node exists. The display controller can bind late (deferred probe), and
    its card index follows probe order. It logs
-   `RANGO_AUTO_DRM_READY waited_ms=N`, or
-   `RANGO_AUTO_DRM_WAIT_END waited_ms=N kms=K render=R` when the wait
+   `RANGO_DRM_READY waited_ms=N`, or
+   `RANGO_DRM_WAIT_END waited_ms=N kms=K render=R` when the wait
    ends without them (timeout, or more than one candidate card), and goes
-   on to the preflight either way.
+   on to the preflight either way. These lines deliberately do not start
+   with `RANGO_AUTO_`: that prefix marks the launcher's one decision.
 2. **Preflight.** It runs `/usr/lib/omamobile/rango-powervr-session/preflight`
    (package `omamobile-rango-powervr-session`). When the preflight refuses
    (another kernel, no GPU preparation in this boot, the profile is

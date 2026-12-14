@@ -158,28 +158,36 @@ class Devices(unittest.TestCase):
 
     def test_ready_at_once(self):
         out = self.wait([(0, "dc9x00", 2), (0, "powervr", 0)])
-        self.assertRegex(out, r"^RANGO_AUTO_DRM_READY waited_ms=\d+\nSLEPT=0\n$")
+        self.assertRegex(out, r"^RANGO_DRM_READY waited_ms=\d+\nSLEPT=0\n$")
 
     def test_display_appears_late(self):
         out = self.wait([(0, "powervr", 0)], appear_after=3)
-        self.assertRegex(out, r"^RANGO_AUTO_DRM_READY waited_ms=\d+\nSLEPT=3\n$")
+        self.assertRegex(out, r"^RANGO_DRM_READY waited_ms=\d+\nSLEPT=3\n$")
 
     def test_two_cards_end_the_wait_at_once(self):
         out = self.wait([(0, "dc9x00", 2), (1, "dc9x00", 2), (0, "powervr", 0)])
-        self.assertRegex(out, r"^RANGO_AUTO_DRM_WAIT_END waited_ms=\d+ kms=2 render=1\nSLEPT=0\n$")
+        self.assertRegex(out, r"^RANGO_DRM_WAIT_END waited_ms=\d+ kms=2 render=1\nSLEPT=0\n$")
 
     def test_timeout_names_what_is_missing(self):
         out = self.wait([(0, "powervr", 0)], bound=4)
-        self.assertRegex(out, r"^RANGO_AUTO_DRM_WAIT_END waited_ms=\d+ kms=0 render=1\nSLEPT=4\n$")
+        self.assertRegex(out, r"^RANGO_DRM_WAIT_END waited_ms=\d+ kms=0 render=1\nSLEPT=4\n$")
 
     def test_wait_is_bounded_and_logged(self):
         self.assertIn("try >= 150", self.text)
         self.assertIn("sleep .2", self.text)
         self.assertIn("kms > 1 || try >= 150", self.text)
-        self.assertIn("RANGO_AUTO_DRM_READY waited_ms=", self.text)
-        self.assertIn("RANGO_AUTO_DRM_WAIT_END waited_ms=", self.text)
-        self.assertLess(self.text.index("RANGO_AUTO_DRM_WAIT_END"),
+        self.assertIn("RANGO_DRM_READY waited_ms=", self.text)
+        self.assertIn("RANGO_DRM_WAIT_END waited_ms=", self.text)
+        self.assertLess(self.text.index("RANGO_DRM_WAIT_END"),
                         self.text.index('"$profile/preflight"'))
+
+    def test_new_markers_stay_outside_the_launcher_decision_prefix(self):
+        # Device gates count the RANGO_AUTO_ lines of a running session and
+        # require exactly one (the launcher decision); the wait must not add one.
+        block = re.search(r"^drm_devices\(\) \{\n.*?^done\n", self.text, re.M | re.S).group(0)
+        self.assertNotIn("RANGO_AUTO_", block)
+        self.assertIn("RANGO_DRM_READY waited_ms=", block)
+        self.assertIn("RANGO_DRM_WAIT_END waited_ms=", block)
 
     def test_wait_uses_the_boot_clock(self):
         self.assertIn("</proc/uptime", self.text)
