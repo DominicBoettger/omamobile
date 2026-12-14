@@ -18,7 +18,7 @@
 _prebuilt=${LINUX_LAGUNA_PREBUILT:-${startdir:-.}/prebuilt}
 pkgname=linux-omamobile-laguna
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=1
+pkgrel=2
 pkgdesc="The Rango kernel's Image and modules, with the Laguna PowerVR and PFSM drivers built in tree (no boot images, no DTBs)"
 arch=(aarch64)
 url="https://github.com/DominicBoettger/linux-omamobile"
