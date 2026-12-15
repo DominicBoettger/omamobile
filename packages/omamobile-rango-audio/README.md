@@ -25,8 +25,10 @@ speaker route uses DSP TX5 on each side; AMP Enable is a request on the
 interlocked card, never a power write.
 
 Each stream with both speakers requested starts the pair once the AoC is
-seen to read it steadily after its clock edge: three advances without a gap
-of 20 ms and 15 ms of sound, about 35 ms after the edge. If that does not
+seen to read it steadily after its clock edge: at least three advances less
+than 20 ms apart, spanning at least 15 ms and consuming at least 15 ms
+of audio after the first advance. The steady reading can take about
+35 ms. The beginning of a stream can still be lost before AMP enable. If that does not
 come within a second, the stream stays silent and nothing is sent to the
 amplifiers. Before the start both sides' levels and routes with the AMP
 outputs off and the reading, right before the first DSP command, are
@@ -38,6 +40,13 @@ worker and ahead of every normal task. Once the stream is off the codec
 logs the start's samples and the points in time of the start and the stop,
 each with its thread, CPU, scheduling class and the time the thread had
 waited for a CPU.
+
+An interruption before arming can leave the pair with different mailbox
+histories. Only a verified common READY state after PAUSE, with both
+media deltas applied, can qualify for warm restart. The driver checks
+both histories before sending the left PLAY and checks each again before
+its own PLAY. After a cold interruption following only the left PLAY the
+next start stays blocked. Reboot to preload both sides again.
 
 While the AMPs are on, a guard samples both sides every 20 ms (enables,
 state, clock, sticky faults, levels, routes, EP1 progress) and renews an
