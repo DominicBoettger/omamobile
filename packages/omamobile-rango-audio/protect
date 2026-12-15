@@ -17,8 +17,8 @@ MOUNT = Path('/run/rango-dsp-persist')
 MODULE = Path('/sys/module')
 SPI = Path('/sys/bus/spi')
 DT = Path('/sys/firmware/devicetree/base/soc/spi@db13000')
-# Build IDs of the paired d120 0.1.6-2 modules (Linux bba67e2e0).
-CODEC_NOTE = 'f8dd0b10320ff7f80752253fde1eddd1a679ce2756be28f380d7599e788a6a73'
+# Build IDs of the paired d120 0.1.6-2 modules (Linux 8ca3f4e99).
+CODEC_NOTE = 'ec7a785dcdb260e882cd1c68f3666f7a1bc945e03d41424ceb34cb5f8823d725'
 CARD_NOTE = '11cd17fdd59e7fee4f8e841279aead54eb7322b2610b7e10173059018866d379'
 ASSETS = {
     'cs35l43-dsp1-spk-prot.wmfw':

@@ -1,4 +1,4 @@
-# Rango protected daily speakers and earpiece (D1)
+# Rango protected daily speakers (D1)
 
 Pair 0.1.5-2 with d120 0.1.6-2 only. Gain 6 and PCM 817 stay the ceiling
 and media plays at gain 1 until the speaker protection is shown to act;
@@ -41,9 +41,11 @@ is pending.
 A second stream in the same boot meets a DSP that has run before: its PLAY
 is accepted only after a stop verified down to READY with LAST_CMD PAUSE.
 
-The UCM Earpiece device plays through the left amplifier alone at gain 1,
-past the speaker DSP (`PCM Source` ASPRX1 with `L Earpiece Switch` on).
-Outside this mode a left-only request keeps both AMPs off.
+There is no earpiece yet: its first start on the phone failed the digital
+check and left the speakers off until the next boot. The codec refuses
+`L Earpiece Switch` on and ASPRX1 as a `PCM Source` before any state or
+register access, the UCM has no such device, and a left-only request keeps
+both AMPs off.
 
 The tick, span and EP1 limits are model values until the silent
 measurement; they are not a hardware latency guarantee. The cutoff does

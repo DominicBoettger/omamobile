@@ -39,7 +39,7 @@ if command -v spa-json-dump >/dev/null; then spa-json-dump "$wp" >/dev/null; fi
 echo 'ok - staged files and mixer policy'
 u=$root/usr/share/alsa/ucm2
 hifi=$u/Google/rango/HiFi.conf
-[[ $(grep -c "Digital PCM Volume' $max_pcm\"" "$hifi") == 3 ]]
+[[ $(grep -c "Digital PCM Volume' $max_pcm\"" "$hifi") == 2 ]]
 [[ $max_gain == 6 && $max_pcm == 817 ]]
 sed -n '/^SectionDevice\."Speaker"/,/^}/p' "$hifi" | grep "Amp Gain'" | sed 's/^[[:space:]]*//' | diff -u - <(cat <<'SPEAKER'
 cset "name='L Amp Gain' 1"
@@ -52,8 +52,8 @@ for side in L R; do
   done
 done
 [[ $(grep -c "R AMP Enable Switch' on" "$hifi") == 1 ]]
-# The codec's order: the left source back on the DSP before the mode goes off,
-# the mode on before ASPRX1; the earpiece is the left amp alone at gain 1.
+# The codec's order: the left source back on the DSP before the mode goes off.
+# No device or sequence asks for the earpiece, which the codec refuses.
 seq() { sed -n "/^$1/,/^}/p" "$hifi" | sed -n "/$2Sequence/,/\]/p" | grep cset | sed 's/^[[:space:]]*//'; }
 seq SectionVerb Enable | grep -E "PCM Source|Earpiece|AMP Enable" | diff -u - <(cat <<'VERB'
 cset "name='L AMP Enable Switch' off"
@@ -69,27 +69,12 @@ cset "name='L PCM Source' DSP"
 cset "name='L Earpiece Switch' off"
 SPEAKER
 )
-seq 'SectionDevice\."Earpiece"' Enable | diff -u - <(cat <<EARPIECE
-cset "name='R AMP Enable Switch' off"
-cset "name='L AMP Enable Switch' off"
-cset "name='L Earpiece Switch' on"
-cset "name='L DSP RX1 Source' ASPRX1"
-cset "name='L DSP RX2 Source' ASPRX1"
-cset "name='L DSP RX3 Source' VBSTMON"
-cset "name='L PCM Source' ASPRX1"
-cset "name='L ASPRX1 Slot Position' 0"
-cset "name='L Amp Gain' 1"
-cset "name='L Digital PCM Volume' $max_pcm"
-cset "name='L AMP Enable Switch' on"
-EARPIECE
-)
-seq 'SectionDevice\."Earpiece"' Disable | diff -u - <(cat <<'EARPIECE'
-cset "name='L AMP Enable Switch' off"
-cset "name='L PCM Source' DSP"
-cset "name='L Earpiece Switch' off"
-EARPIECE
-)
-echo 'ok - earpiece device and mode order'
+diff -u - <(grep -E '^SectionDevice' "$hifi") <<'DEVICES'
+SectionDevice."Speaker" {
+SectionDevice."Mic" {
+DEVICES
+if grep -E "Earpiece Switch' on|PCM Source' ASPRX1" "$hifi"; then exit 1; fi
+echo 'ok - speakers alone and mode order'
 if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   cp -r /usr/share/alsa/ucm2/{ucm.conf,lib} "$u"
   mkdir "$u/conf.virt.d"
@@ -102,11 +87,11 @@ if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
   sed -E 's/[$][$][{]sys:[^}]*[}]/Y/' "$master" > "$virtual"
   [[ $(ucm list _verbs) == *HiFi* ]]
   devices=$(ucm list _devices/HiFi)
-  for dev in Speaker Earpiece Mic; do [[ $devices == *"$dev"* ]]; done
+  for dev in Speaker Mic; do [[ $devices == *"$dev"* ]]; done
+  [[ $devices != *Earpiece* ]]
   [[ $(ucm get PlaybackPCM/Speaker/HiFi) == *hw:0,0 ]]
-  [[ $(ucm get PlaybackPCM/Earpiece/HiFi) == *hw:0,0 ]]
-  speaker=$(ucm get PlaybackPriority/Speaker/HiFi) earpiece=$(ucm get PlaybackPriority/Earpiece/HiFi)
-  [[ ${speaker##*=} == 200 && ${earpiece##*=} == 100 ]]
+  speaker=$(ucm get PlaybackPriority/Speaker/HiFi)
+  [[ ${speaker##*=} == 200 ]]
   [[ $(ucm get CapturePCM/Mic/HiFi) == *hw:0,0 ]]
   echo 'ok - alsaucm HiFi, playback routes, priority and capture'
 else
