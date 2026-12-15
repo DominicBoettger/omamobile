@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import unittest
+import unittest.mock
 
 here = Path(__file__).resolve().parent.parent
 TOOL = here / "bin/rango-sleep-alarm"
@@ -79,7 +80,8 @@ class SleepAlarm(unittest.TestCase):
         rtc = self.root / "sys/class/rtc/rtc0"
         (rtc / "device/power").mkdir(parents=True)
         (self.root / "sys/power").mkdir(parents=True)
-        (self.root / "proc").mkdir()
+        (self.root / "proc/sys/kernel/random").mkdir(parents=True)
+        (self.root / "proc/sys/kernel/random/boot_id").write_text("b1\n")
         (self.root / "sys/power/state").write_text("freeze mem\n")
         (rtc / "name").write_text("da9188-rtc da9188-rtc.5.auto\n")
         (rtc / "wakealarm").write_text("\n")
@@ -108,11 +110,11 @@ class SleepAlarm(unittest.TestCase):
     def test_arm_proves_once_then_sets_90_seconds(self):
         c = self.clock()
         out = self.call("arm")
-        self.assertIn("raised its interrupt (4 to 5)", out)
+        self.assertIn("raised interrupt 412 (4 to 5)", out)
         self.assertIn("in 90 s", out)
         self.assertEqual(len(c.writes), 2)
         self.assertEqual(int(self.rtc.joinpath("wakealarm").read_text()), int(c.writes[1]))
-        self.assertIn("5 interrupts so far", self.call("disarm"))
+        self.assertIn("(412, 5)", self.call("disarm"))
         time.sleep(0.05)
         self.assertEqual(c.read("wakealarm"), "")
         self.assertFalse((self.run_dir / "rango-sleep-alarm").exists())
@@ -123,7 +125,7 @@ class SleepAlarm(unittest.TestCase):
         self.call("arm")
         time.sleep(90 / SPEED + 0.3)
         writes = len(c.writes)
-        self.assertIn("6 interrupts so far", self.call("disarm"))
+        self.assertIn("(412, 6)", self.call("disarm"))
         time.sleep(0.05)
         self.assertEqual(len(c.writes), writes)
 
@@ -142,12 +144,81 @@ class SleepAlarm(unittest.TestCase):
 
     def test_an_alarm_that_does_not_stay_is_refused(self):
         self.run_dir.mkdir(parents=True)
-        (self.run_dir / "rango-sleep-alarm-proven").write_text("yes\n")
+        (self.run_dir / "rango-sleep-alarm-proven").write_text("b1 412 4\n")
         (self.rtc / "wakealarm").unlink()
         (self.rtc / "wakealarm").symlink_to("/dev/null")
         c = Clock(self.root)
         self.assertIn("the alarm reads 0", self.call("arm", ok=False))
         self.assertEqual(c.count, 4)
+
+    def load(self):
+        """The tool's functions, on the fake root, to cut in between two steps."""
+        code = {"__name__": "tool"}
+        with unittest.mock.patch.dict(os.environ, RANGO_SLEEP_ROOT=str(self.root), RANGO_SLEEP_POLL="0.005"):
+            exec(compile(TOOL.read_text(), str(TOOL), "exec"), code)
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        return code
+
+    def test_an_alarm_set_by_another_in_the_same_second_stays(self):
+        # the other program is first: the kernel answers EBUSY and the alarm is theirs
+        tool, real = self.load(), Path.write_text
+        (self.root / "sys/class/rtc/rtc0/since_epoch").write_text(f"{T0}\n")
+
+        def busy(path, text):
+            if path.name == "wakealarm":
+                real(path, f"{T0 + 90}\n")
+                raise OSError(16, "Device or resource busy")
+            return real(path, text)
+        with unittest.mock.patch.object(Path, "write_text", busy), self.assertRaises(OSError):
+            tool["set_alarm"](self.rtc, 90)
+        self.assertFalse((self.run_dir / "rango-sleep-alarm").exists())
+        tool["disarm"](self.rtc)
+        self.assertEqual((self.rtc / "wakealarm").read_text(), f"{T0 + 90}\n")
+
+    def test_no_note_of_ours_clears_nothing(self):
+        self.run_dir.mkdir(parents=True)
+        Clock(self.root)
+        for note in ("", "junk\n", f"{T0 + 91}\n"):
+            with self.subTest(note):
+                (self.run_dir / "rango-sleep-alarm").write_text(note)
+                (self.rtc / "wakealarm").write_text(f"{T0 + 90}\n")
+                self.call("disarm")
+                self.assertEqual((self.rtc / "wakealarm").read_text(), f"{T0 + 90}\n")
+
+    def test_the_interrupt_must_stay_and_count_up(self):
+        # gone, replaced, fallen back or too early, each with the alarm gone
+        for irqs, t in (([(412, 10), None], 9), ([(412, 10), (413, 11)], 9), ([(412, 10), (412, 9)], 9),
+                        ([(412, 10), (412, 10)], 9), ([(412, 10), (412, 11)], 0)):
+            with self.subTest(irqs=irqs, t=t):
+                tool = self.load()
+                seen = iter(irqs + [irqs[-1]] * 9999)
+                tool.update(interrupts=lambda: next(seen), now=lambda rtc: T0 + t, PROOF_WAIT_S=0.05,
+                            set_alarm=lambda rtc, s: T0 + s)
+                with self.assertRaises(SystemExit):
+                    tool["prove"](self.rtc)
+                self.assertFalse((self.run_dir / "rango-sleep-alarm-proven").exists())
+
+    def test_the_note_of_the_test_has_to_fit(self):
+        self.clock()
+        self.call("arm")
+        note = self.run_dir / "rango-sleep-alarm-proven"
+        self.assertEqual(note.read_text(), "b1 412 5\n")
+        self.assertNotIn("test alarm", self.call("arm"))
+        for text in ("yes\n", "", "b0 412 5\n", "b1 411 5\n", "b1 412 99\n"):
+            with self.subTest(text):
+                note.write_text(text)
+                self.assertIn("test alarm", self.call("arm"))
+
+    def test_only_one_line_of_its_own(self):
+        tool, head = self.load(), "  CPU0 CPU1\n"
+        one = "412:  3  4  cpm-irq  0 Edge  da9188-rtc\n"
+        for text, want in ((head + one, (412, 7)), (head + one + one.replace("412", "413"), None), (head, None),
+                           (head + one.replace("da9188-rtc", "da9188-rtc, other"), None),
+                           (head + one.replace("da9188-rtc", "other, da9188-rtc"), None),
+                           (head + one.replace("da9188-rtc", "da9188-rtc2"), None)):
+            with self.subTest(text):
+                (self.root / "proc/interrupts").write_text(text)
+                self.assertEqual(tool["interrupts"](), want)
 
     def test_foreign_alarm_stays(self):
         (self.rtc / "wakealarm").write_text(f"{T0 + 4000}\n")
@@ -163,7 +234,7 @@ class SleepAlarm(unittest.TestCase):
                 ("sys/class/rtc/rtc0/name", "rtc-test rtc-test.0\n", "clock is missing"),
                 ("sys/class/rtc/rtc0/device/power/wakeup", "disabled\n", "may not wake"),
                 ("sys/power/state", "mem\n", "no s2idle"),
-                ("proc/interrupts", "  CPU0\n 11: 9 GICv3 30 Level arch_timer\n", "has no interrupt"),
+                ("proc/interrupts", "  CPU0\n 11: 9 GICv3 30 Level arch_timer\n", "no interrupt of its own"),
                 ("sys/class/rtc/rtc0/since_epoch", "junk\n", "invalid literal")):
             with self.subTest(why):
                 p = self.root / path
@@ -194,10 +265,13 @@ class Settings(unittest.TestCase):
             "AllowHibernation": "no", "AllowHybridSleep": "no", "AllowSuspendThenHibernate": "no"})
 
     def test_the_alarm_stands_before_the_sleep(self):
-        s = self.conf("system/systemd-suspend.service.d/10-omamobile-rango-alarm.conf")["Service"]
+        text = (SYSTEMD / "system/systemd-suspend.service.d/10-omamobile-rango-alarm.conf").read_text()
+        s = [x for x in text.splitlines() if x and x[0] not in "#["]
         # no "-" or "+" in front: a failure has to stop the sleep
-        self.assertEqual(dict(s), {"ExecStartPre": "/usr/lib/omamobile/rango-sleep-alarm arm",
-                                   "ExecStopPost": "/usr/lib/omamobile/rango-sleep-alarm disarm"})
+        self.assertEqual(s, ["ExecStartPre=/usr/bin/systemctl service-watchdogs no",
+                             "ExecStartPre=/usr/lib/omamobile/rango-sleep-alarm arm",
+                             "ExecStopPost=/usr/lib/omamobile/rango-sleep-alarm disarm",
+                             "ExecStopPost=/usr/bin/systemctl service-watchdogs yes"])
 
     def test_installed(self):
         with tempfile.TemporaryDirectory() as d:
@@ -205,8 +279,7 @@ class Settings(unittest.TestCase):
             lib = Path(d, "usr/lib")
             self.assertEqual(stat.S_IMODE((lib / "omamobile/rango-sleep-alarm").stat().st_mode), 0o755)
             for f in ("sleep.conf.d/10-omamobile.conf",
-                      "system/systemd-suspend.service.d/10-omamobile-rango-alarm.conf",
-                      "system/service.d/10-omamobile-rango-sleep-watchdog.conf"):
+                      "system/systemd-suspend.service.d/10-omamobile-rango-alarm.conf"):
                 self.assertEqual((lib / "systemd" / f).read_bytes(), (SYSTEMD / f).read_bytes())
 
 

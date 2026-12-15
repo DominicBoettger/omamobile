@@ -110,8 +110,8 @@ does not sleep. The reason is the kernel's watchdogs, which run on in s2idle
 with 105 s. `rtcwake -m` and writes to `/sys/power/state` go around this:
 don't use them.
 
-Service watchdogs are off (`service.d/10-omamobile-rango-sleep-watchdog.conf`),
-as on the Pixel 9a and for the same reason.
+systemd's service watchdogs rest for the length of a sleep (`systemctl
+service-watchdogs no`, in the same drop-in): their clock runs on in s2idle.
 
 ## Realtime threads ask for speed themselves (2026-12-16)
 
