@@ -61,6 +61,8 @@ with tempfile.TemporaryDirectory() as root:
     assert mod['CARD_NOTE'] not in old.values() and mod['CODEC_NOTE'] not in old.values()
     # Nor the codec of 0.1.5-1, which refuses a warm start.
     assert mod['CODEC_NOTE'] != 'b8244380838e2f49d029a136d0f569c198f1a177afd3c428a628ce8d39113466'
+    # Nor that of 0.1.5-2, which arms the start deadline before its first sample.
+    assert mod['CODEC_NOTE'] != 'ec7a785dcdb260e882cd1c68f3666f7a1bc945e03d41424ceb34cb5f8823d725'
     assert mod['CARD_NOTE'] != mod['CODEC_NOTE']
     module = root/'module'
     fw = root/'fw'

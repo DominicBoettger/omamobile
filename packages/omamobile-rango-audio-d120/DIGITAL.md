@@ -1,7 +1,7 @@
 # Rango protected daily speaker modules (D1)
 
-Pair d120 0.1.6-1 with 0.1.5-1 only. Built by `build-zero` from Linux
-76f9a8c60 (rango-wip/audio-d1) for the d120 release. Install into
+Pair d120 0.1.6-3 with 0.1.5-3 only. Built by `build-zero` from the Linux
+revision pinned there, for the d120 release. Install into
 `updates/` for that release; never replace a running module.
 
 * snd-soc-cs35l43: both speakers start as one guarded daily stream at
