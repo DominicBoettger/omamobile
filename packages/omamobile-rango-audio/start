@@ -69,6 +69,9 @@ boot() {
   source "$root/usr/lib/omamobile/rango-audio.limits"
   # The daily cap until the protection is shown to act; no review hold.
   [[ -z $review_hold && $max_gain == 6 && $max_pcm == 817 ]] || fail "invalid policy"
+  # Its state daemon would restore the card past this package's exclusion.
+  [[ ! -e $root/etc/alsa/state-daemon.conf && ! -L $root/etc/alsa/state-daemon.conf ]] ||
+    fail "alsactl state daemon configured"
   step=board
   grep -zqx 'google,lga-rango' "$dt/compatible" || fail "wrong board"
   expect "$aoc/status" okay

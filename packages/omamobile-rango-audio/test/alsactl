@@ -1,0 +1,66 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# The saved mixer state: alsa-utils' own rule file plus the one leading rule,
+# and alsactl for each other card by its id, never for the Rango card, never
+# without an id or by a number.
+set -euo pipefail
+root=${1:?fixture}
+[[ -d $root/usr/lib/omamobile && $root != / ]]
+rules=$root/etc/udev/rules.d/90-alsa-restore.rules
+rule='ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC*", SUBSYSTEMS=="platform", KERNELS=="lga-aoc-audio", GOTO="alsa_restore_end"'
+[[ $(grep -vE '^(#|$)' "$rules" | head -n 1) == "$rule" ]]
+[[ $(grep -c lga-aoc-audio "$rules") == 1 && $(tail -n 1 "$rules") == 'LABEL="alsa_restore_end"' ]]
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# alsa-utils 1.2.16-1. The installed one must be the same, if there is one.
+sed 3,7d "$rules" > "$tmp/vendor"
+echo "0c4643a7a0b21577a1c5bb19650c87d3bdb52d7f083680e2bd0c55fb07233016  $tmp/vendor" | sha256sum --status -c -
+vendor=/usr/lib/udev/rules.d/90-alsa-restore.rules
+if [[ -e $vendor ]]; then cmp "$vendor" "$tmp/vendor"; fi
+if command -v udevadm >/dev/null; then udevadm verify "$rules" >/dev/null; fi
+
+mkdir "$tmp/bin"
+cat > "$tmp/bin/alsactl" <<'STUB'
+#!/bin/bash
+echo "$*" >> "$calls"
+[[ $2 != "${broken:-}" ]]
+STUB
+chmod 755 "$tmp/bin/alsactl"
+export calls=$tmp/calls PATH=$tmp/bin:$PATH
+sys=$tmp/fs/sys
+card() {  # NUMBER ID DEVICE
+  mkdir -p "$sys/devices/$3/sound/card$1" "$sys/class/sound"
+  if [[ -n $2 ]]; then echo "$2" > "$sys/devices/$3/sound/card$1/id"; else : > "$sys/devices/$3/sound/card$1/id"; fi
+  ln -s "$sys/devices/$3" "$sys/devices/$3/sound/card$1/device"
+  ln -s "$sys/devices/$3/sound/card$1" "$sys/class/sound/card$1"
+}
+run() {  # RC VERB CALLS
+  local rc=0
+  : > "$calls"
+  root=$tmp/fs "$root/usr/lib/omamobile/rango-alsactl" "$2" 2>/dev/null || rc=$?
+  [[ $rc == "$1" ]] && diff -u <(printf "$3") "$calls"
+}
+mkdir -p "$sys/class/sound"
+run 0 restore ''
+card 0 lgaaocaudio platform/lga-aoc-audio
+for verb in restore store; do run 0 $verb ''; done
+# Its id is not set yet, and a second card is there: only that one.
+: > "$sys/class/sound/card0/id"
+card 1 USB_Audio usb1/1-1
+card 2 lgaaocaudio_1 usb1/1-2
+for verb in restore store; do run 0 $verb "$verb USB_Audio\n$verb lgaaocaudio_1\n"; done
+broken=USB_Audio run 1 store 'store USB_Audio\nstore lgaaocaudio_1\n'
+for id in '' 1 'a b' $'a\nb'; do
+  echo "$id" > "$sys/class/sound/card1/id"
+  run 1 store 'store lgaaocaudio_1\n'
+done
+rm "$sys/class/sound/card1/id"
+run 1 restore 'restore lgaaocaudio_1\n'
+rm "$sys/class/sound/card2/device"
+run 1 restore 'restore lgaaocaudio_1\n'
+ln -s nowhere "$sys/class/sound/card2/device"
+run 1 restore ''
+for args in '' nrestore 'store x'; do
+  if root=$tmp/fs "$root/usr/lib/omamobile/rango-alsactl" $args 2>/dev/null; then exit 1; fi
+done
+echo 'ok - saved mixer state: the Rango card excluded, every other card by id'

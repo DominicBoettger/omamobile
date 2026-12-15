@@ -55,6 +55,13 @@ reject() {
   grep -Fq "$1" "$root/error" || { cat "$root/error"; exit 1; }
   [[ ! -e $dbg/load && ! -e $dbg/start ]]
 }
+mkdir -p "$root/etc/alsa"
+touch "$root/etc/alsa/state-daemon.conf"
+reject "alsactl state daemon"
+rm "$root/etc/alsa/state-daemon.conf"
+ln -s nowhere "$root/etc/alsa/state-daemon.conf"
+reject "alsactl state daemon"
+rm "$root/etc/alsa/state-daemon.conf"
 reject amp_interlock
 echo Y > "$card/amp_interlock"
 echo 818 > "$codec/max_pcm"

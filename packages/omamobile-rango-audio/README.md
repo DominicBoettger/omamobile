@@ -49,6 +49,24 @@ The tick, span and EP1 limits are model values until the silent
 measurement; they are not a hardware latency guarantee. The cutoff does
 not prove protection.
 
+## Saved mixer state
+
+alsactl would write the card's controls from `/var/lib/alsa/asound.state`
+before the UCM does. This package excludes this one card and leaves every
+other card and the saved file alone:
+
+- `/etc/udev/rules.d/90-alsa-restore.rules` is alsa-utils 1.2.16's rule
+  file with one leading rule that skips it for the card's platform device.
+  `test/alsactl` pins the vendor file: after an alsa-utils update, take the
+  new file and keep the rule.
+- `alsa-restore.service` restores and stores every other card by its id
+  (`rango-alsactl`).
+- `/etc/alsa/state-daemon.conf` (alsactl's daemon for all cards) stops the
+  audio start.
+
+A manual `alsactl` still reaches the card; the caps in the codec driver
+hold for any writer.
+
 ## Build and verification
 
 Run `test/all` in this directory (alsa-utils and alsa-ucm-conf enable the

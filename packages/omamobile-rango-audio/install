@@ -12,6 +12,11 @@ install -Dm755 protect "$lib/omamobile/rango-protect"
 install -Dm755 start "$lib/omamobile/rango-audio"
 install -Dm644 limits "$lib/omamobile/rango-audio.limits"
 install -Dm644 rango-audio.service "$lib/systemd/system/omamobile-rango-audio.service"
+install -Dm755 alsactl "$lib/omamobile/rango-alsactl"
+install -Dm644 alsa-restore.conf "$lib/systemd/system/alsa-restore.service.d/omamobile-rango.conf"
+# In the place of alsa-utils' rule file of the same name: a GOTO cannot
+# leave its file, and the vendor's rule runs alsactl while it is read.
+install -Dm644 90-alsa-restore.rules "$root/etc/udev/rules.d/90-alsa-restore.rules"
 install -Dm644 pipewire.conf "$share/pipewire/pipewire.conf.d/52-omamobile-rango.conf"
 install -Dm644 wireplumber.conf "$share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf"
 install -d "$lib/modprobe.d"
