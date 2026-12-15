@@ -92,3 +92,23 @@ installed on 2026-12-05, and `…-rango-pcieclass-fdba4580451c-u1`) stay; it
 is not recorded which kernel each slot boots, and the cleanup would remove
 the older unowned tree once a third arrives. Old trees go by hand, by
 release name, after checking which boot image uses them.
+
+## Sleep is off, and only with an alarm (2026-12-16)
+
+The phone has never slept for real. `omamobile-device-rango` 0.1.5-7 turns
+suspend off (`sleep.conf.d/10-omamobile.conf`), also on kernels without a
+wake clock, where a plain suspend asked for `deep` before. It allows s2idle
+only. An attended test turns it on until the next boot:
+
+    install -d /run/systemd/sleep.conf.d
+    printf '[Sleep]\nAllowSuspend=yes\n' > /run/systemd/sleep.conf.d/20-rango-sleep-test.conf
+
+Before every sleep, `systemd-suspend.service` runs `rango-sleep-alarm arm`.
+It lets an alarm raise its interrupt once per boot while the phone is awake,
+then sets one 90 s ahead and reads it back; if any of it fails, the phone
+does not sleep. The reason is the kernel's watchdogs, which run on in s2idle
+with 105 s. `rtcwake -m` and writes to `/sys/power/state` go around this:
+don't use them.
+
+Service watchdogs are off (`service.d/10-omamobile-rango-sleep-watchdog.conf`),
+as on the Pixel 9a and for the same reason.
