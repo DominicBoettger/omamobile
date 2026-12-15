@@ -71,6 +71,7 @@ with tempfile.TemporaryDirectory() as root:
     assert mod['CODEC_NOTE'] != '9f474d5dec5dc798dee5644a1c0cb4ecf0b78c02b4b16355c94d1782172ace1b'
     assert mod['CODEC_NOTE'] != 'b8d9566d525816cde7ec0278fdbde121e1f11e00da3c5d69ef86f6bba857e289'
     assert mod['CODEC_NOTE'] != '87d754699c5a320ca2ec9acb413bf2b702d445f0e691df6686329eb3763e385b'
+    assert mod['CODEC_NOTE'] != 'db6cd42d8e920eb210761d93f275f231242964e0f971b36c15e9554b4edaa547'
     assert mod['CARD_NOTE'] != '11cd17fdd59e7fee4f8e841279aead54eb7322b2610b7e10173059018866d379'
     assert mod['CARD_NOTE'] != mod['CODEC_NOTE']
     module = root/'module'

@@ -1,6 +1,10 @@
+# TEST ONLY. No AMP enable. Interrupt PLAY and measure the next start. Never install for daily use.
+
+The following describes the underlying production driver.
+
 # Rango protected daily speaker modules (D1)
 
-Pair d120 0.1.6-7 with 0.1.5-7 only. Built by `build-zero` from the Linux
+Pair d120 0.1.6-7.1 with 0.1.5-7.1 only. Built by `build-zero` from the Linux
 revision pinned there, for the d120 release. Install into
 `updates/` for that release; never replace a running module.
 
