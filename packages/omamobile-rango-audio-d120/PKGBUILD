@@ -13,7 +13,7 @@ _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
 source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
-  6a0da184d4ef0e441f8733309ea55ac89ee9286afbfdbcf0f76110672b583cae
+  28b3eb7dbd0ccc831257431ab1240cef5a5ed3b02ba83a71b5093058f67ffe38
   c26130558a4f052087d5bb6525e0e045da2c3d77747bc17234e2f4653daee2da
   1b153ac60908ff0b756b269be17f80ee4382bb7d9c76737335effa492d115c0d
 )
