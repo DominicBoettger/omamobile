@@ -112,3 +112,12 @@ don't use them.
 
 Service watchdogs are off (`service.d/10-omamobile-rango-sleep-watchdog.conf`),
 as on the Pixel 9a and for the same reason.
+
+## Realtime threads ask for speed themselves (2026-12-16)
+
+Kernels ending in -d121 have utilization clamping. The kernel would give
+every realtime thread a minimum of 1024, which only CPU 7 reaches. The
+phone's Android sets that default to 0 (`init.pixel-perf.rc`), and so does
+`sysctl.d/10-omamobile-rango-uclamp.conf` in `omamobile-device-rango`
+0.1.5-7. A thread that has to start in time, as the one that starts the
+speakers, sets its own minimum.
