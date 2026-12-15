@@ -1,0 +1,203 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: MIT
+"""No sleep on Rango without an alarm that is known to end it.
+
+Use: rango-sleep-alarm arm | disarm
+systemd-suspend.service runs arm before every sleep and disarm after it. If
+arm fails, the sleep does not start (a system-sleep hook could not stop it).
+
+The sleep kernel keeps both hardware watchdogs running in s2idle, with 105 s
+from the last step of the suspend. Nothing feeds them there, so the PMIC's
+clock has to wake the phone before that: ALARM_S after arm.
+
+arm refuses unless
+- the DA9188's clock is there and may wake the system (not so on a kernel or
+  a device tree without it);
+- an alarm has raised its interrupt while the phone was awake: tested once per
+  boot, and the note of it has to fit the interrupt each time;
+- nobody else has set this alarm;
+- the alarm for this sleep reads back as written.
+Other programs' alarm timers are not touched: the kernel keeps them beside
+this one and wakes for the first.
+
+An alarm counts as ours only after the kernel took it and it read back; with
+any doubt it is left alone and runs out. disarm compares and then clears, in
+two steps: the kernel offers no way to do it in one. A program that puts its
+own alarm into the same clock's wakealarm in between loses it, whatever its
+time. None on this phone uses that file.
+
+systemd's service watchdogs count on CLOCK_MONOTONIC, and that clock runs
+through s2idle here: Rango's kernel has no CPU idle states that would stop it.
+Every service is frozen meanwhile, its last ping can be 90 s old when the
+sleep begins, and at the thaw systemd would abort it. So arm turns them off as
+its last step, and disarm turns them on again first, if it was arm that
+turned them off.
+
+A sleep written straight to /sys/power/state (rtcwake -m) passes by all this.
+"""
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ALARM_S = 90
+PROOF_S = 3         # the clock counts whole seconds
+PROOF_WAIT_S = 8
+SYSTEMCTL = os.environ.get("RANGO_SLEEP_SYSTEMCTL", "/usr/bin/systemctl")
+ROOT = Path(os.environ.get("RANGO_SLEEP_ROOT", "/"))
+POLL_S = float(os.environ.get("RANGO_SLEEP_POLL", "0.1"))
+RUN = ROOT / "run/omamobile"
+ARMED, PROVEN = RUN / "rango-sleep-alarm", RUN / "rango-sleep-alarm-proven"
+WATCHDOGS = RUN / "rango-sleep-watchdogs-off"     # arm turned them off
+
+
+def need(ok, why):
+    if not ok:
+        sys.exit(f"rango-sleep-alarm: no sleep: {why}")
+
+
+def clock():
+    for rtc in sorted((ROOT / "sys/class/rtc").glob("rtc*")):
+        if (rtc / "name").read_text().split()[:1] == ["da9188-rtc"]:
+            return rtc
+    return None
+
+
+def now(rtc):
+    return int((rtc / "since_epoch").read_text())
+
+
+def alarm(rtc):
+    return int((rtc / "wakealarm").read_text().strip() or 0)
+
+
+def interrupts():
+    """Number and count of the clock's interrupt, None unless it has one line of its own."""
+    found = []
+    for line in (ROOT / "proc/interrupts").read_text().splitlines():
+        m = re.match(r"\s*(\d+):((?:\s+\d+)+)\s+(\S.*)", line)
+        if m and "da9188-rtc" in re.split(r"[,\s]+", m[3]):
+            found.append((int(m[1]), sum(map(int, m[2].split())), "," in m[3]))
+    return found[0][:2] if len(found) == 1 and not found[0][2] else None
+
+
+def own_interrupt():
+    irq = interrupts()
+    need(irq, "the clock has no interrupt of its own")
+    return irq
+
+
+def set_alarm(rtc, seconds):
+    """Set the alarm, read it back, and only then note it as ours."""
+    when = now(rtc) + seconds
+    (rtc / "wakealarm").write_text(f"{when}\n")    # EBUSY if there is one
+    got = alarm(rtc)
+    need(got == when, f"the alarm reads {got}, not {when}")
+    ARMED.write_text(f"{when}\n")
+    return when
+
+
+def ours():
+    try:
+        return int(ARMED.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def disarm(rtc):
+    """Take back our own alarm only; one that has fired is gone already."""
+    when = ours()
+    if when and alarm(rtc) == when:
+        (rtc / "wakealarm").write_text("0\n")
+    ARMED.unlink(missing_ok=True)
+
+
+def boot_id():
+    return (ROOT / "proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def proven():
+    """The test's note holds for this boot and for the interrupt as it is now."""
+    try:
+        boot, number, count = PROVEN.read_text().split()
+        irq = own_interrupt()
+        return boot == boot_id() and int(number) == irq[0] and int(count) <= irq[1]
+    except (OSError, ValueError):
+        return False
+
+
+def prove(rtc):
+    PROVEN.unlink(missing_ok=True)
+    number, before = own_interrupt()
+    when = set_alarm(rtc, PROOF_S)
+    end = time.monotonic() + PROOF_WAIT_S
+    while True:
+        irq = own_interrupt()
+        need(irq[0] == number, "the clock's interrupt changed during the test")
+        # The kernel takes a fired alarm back a moment after its interrupt.
+        if irq[1] > before and now(rtc) >= when and not alarm(rtc):
+            break
+        need(time.monotonic() < end, "a test alarm raised no interrupt while awake")
+        time.sleep(POLL_S)
+    ARMED.unlink(missing_ok=True)
+    PROVEN.write_text(f"{boot_id()} {number} {irq[1]}\n")
+    print(f"a test alarm raised interrupt {number} ({before} to {irq[1]})")
+
+
+def arm():
+    need("freeze" in (ROOT / "sys/power/state").read_text().split(), "the kernel has no s2idle")
+    rtc = clock()
+    need(rtc, "the PMIC's clock is missing")
+    need((rtc / "device/power/wakeup").read_text().strip() == "enabled", "the clock may not wake the system")
+    need((rtc / "wakealarm").exists(), "the clock has no alarm")
+    RUN.mkdir(parents=True, exist_ok=True)
+    disarm(rtc)
+    need(alarm(rtc) == 0, "another program has set the clock's alarm")
+    if not proven():
+        prove(rtc)
+    os.sync()       # now, so that the kernel's own does not eat into the time
+    when = set_alarm(rtc, ALARM_S)
+    need(proven(), "the clock's interrupt is not the one that was tested")
+    watchdogs_off()
+    print(f"alarm at {when}, in {ALARM_S} s, interrupt and count: {interrupts()}")
+
+
+def service_watchdogs(*state):
+    return subprocess.run([SYSTEMCTL, "service-watchdogs", *state], check=True, timeout=10,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def watchdogs_off():
+    if service_watchdogs() == "yes":
+        WATCHDOGS.write_text("yes\n")
+        service_watchdogs("no")
+
+
+def watchdogs_back():
+    if WATCHDOGS.exists():
+        service_watchdogs("yes")
+        WATCHDOGS.unlink()
+
+
+def main():
+    need(sys.argv[1:] in (["arm"], ["disarm"]), "use: arm | disarm")
+    if sys.argv[1] == "disarm":
+        try:
+            watchdogs_back()
+        finally:
+            rtc, when = clock(), ours()
+            if rtc:
+                disarm(rtc)
+                if when:
+                    print(f"awake at {now(rtc)}, the alarm was for {when}, interrupt and count: {interrupts()}")
+        return
+    try:
+        arm()
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        need(False, e)
+
+
+if __name__ == "__main__":
+    main()
