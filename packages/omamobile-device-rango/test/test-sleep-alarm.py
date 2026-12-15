@@ -24,9 +24,9 @@ SPEED = 20
 class Clock(threading.Thread):
     """Plays the kernel behind the files of the fake root."""
 
-    def __init__(self, root, fires=True, confirms=True):
+    def __init__(self, root, fires=True):
         super().__init__(daemon=True)
-        self.root, self.fires, self.confirms = root, fires, confirms
+        self.root, self.fires = root, fires
         self.rtc = root / "sys/class/rtc/rtc0"
         self.count, self.writes, self.stop = 4, [], False
         self.t = time.monotonic()
@@ -53,16 +53,16 @@ class Clock(threading.Thread):
                  "IPI0:         5          6       Rescheduling interrupts\n")
 
     def run(self):
+        # The thread writes wakealarm only to take back a fired alarm, while
+        # the tool waits for that. Any other write would race with the tool's.
         fired = None
         while not self.stop:
-            value = self.read("wakealarm")
-            if value != self.seen:
+            text = (self.rtc / "wakealarm").read_text()
+            value = text.strip()
+            if text and value != self.seen:     # no text: the tool is writing
                 self.writes.append(value)
-                if value == "0" or not self.confirms:
-                    value = ""
-                    self.put(self.rtc / "wakealarm", "\n")
-                self.seen = value
-            if value and fired is None and self.fires and self.now() >= int(value):
+                self.seen, fired = value, None
+            if int(value or 0) and fired is None and self.fires and self.now() >= int(value):
                 self.count += 1
                 fired = time.monotonic()
             self.tick()
@@ -87,6 +87,18 @@ class SleepAlarm(unittest.TestCase):
         (rtc / "wakealarm").write_text("\n")
         (rtc / "device/power/wakeup").write_text("enabled\n")
         self.rtc, self.run_dir = rtc, self.root / "run/omamobile"
+        # systemctl service-watchdogs [yes|no], with a log and a fault to order
+        self.dogs, self.dog_log = self.root / "dogs", self.root / "dog-log"
+        self.dogs.write_text("yes\n")
+        self.systemctl = self.root / "systemctl"
+        self.systemctl.write_text(f"""#!/bin/sh
+[ "$1" = service-watchdogs ] || exit 9
+[ -e {self.root}/dog-fault ] && exit 1
+[ -n "$2" ] || exec cat {self.dogs}
+echo "$2 $(cat {self.rtc}/wakealarm)" >> {self.dog_log}
+echo "$2" > {self.dogs}
+""")
+        self.systemctl.chmod(0o755)
 
     def clock(self, **kw):
         c = Clock(self.root, **kw)
@@ -100,7 +112,8 @@ class SleepAlarm(unittest.TestCase):
 
     def call(self, *args, ok=True):
         r = subprocess.run([TOOL, *args], capture_output=True, text=True, timeout=30,
-                           env={"RANGO_SLEEP_ROOT": str(self.root), "RANGO_SLEEP_POLL": "0.005"})
+                           env={"RANGO_SLEEP_ROOT": str(self.root), "RANGO_SLEEP_POLL": "0.005",
+                                "RANGO_SLEEP_SYSTEMCTL": str(self.systemctl), "PATH": os.environ["PATH"]})
         self.assertEqual(r.returncode == 0, ok, r.stdout + r.stderr)
         self.assertNotIn("Traceback", r.stderr)
         if not ok:
@@ -116,7 +129,7 @@ class SleepAlarm(unittest.TestCase):
         self.assertEqual(int(self.rtc.joinpath("wakealarm").read_text()), int(c.writes[1]))
         self.assertIn("(412, 5)", self.call("disarm"))
         time.sleep(0.05)
-        self.assertEqual(c.read("wakealarm"), "")
+        self.assertEqual(c.read("wakealarm"), "0")
         self.assertFalse((self.run_dir / "rango-sleep-alarm").exists())
         self.assertNotIn("test alarm", self.call("arm"))
 
@@ -140,7 +153,7 @@ class SleepAlarm(unittest.TestCase):
         self.assertFalse((self.run_dir / "rango-sleep-alarm-proven").exists())
         self.call("disarm")
         time.sleep(0.05)
-        self.assertEqual((self.rtc / "wakealarm").read_text().strip(), "")
+        self.assertEqual((self.rtc / "wakealarm").read_text().strip(), "0")
 
     def test_an_alarm_that_does_not_stay_is_refused(self):
         self.run_dir.mkdir(parents=True)
@@ -154,7 +167,8 @@ class SleepAlarm(unittest.TestCase):
     def load(self):
         """The tool's functions, on the fake root, to cut in between two steps."""
         code = {"__name__": "tool"}
-        with unittest.mock.patch.dict(os.environ, RANGO_SLEEP_ROOT=str(self.root), RANGO_SLEEP_POLL="0.005"):
+        with unittest.mock.patch.dict(os.environ, RANGO_SLEEP_ROOT=str(self.root), RANGO_SLEEP_POLL="0.005",
+                                      RANGO_SLEEP_SYSTEMCTL=str(self.systemctl)):
             exec(compile(TOOL.read_text(), str(TOOL), "exec"), code)
         self.run_dir.mkdir(parents=True, exist_ok=True)
         return code
@@ -197,6 +211,67 @@ class SleepAlarm(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     tool["prove"](self.rtc)
                 self.assertFalse((self.run_dir / "rango-sleep-alarm-proven").exists())
+
+    def test_the_tested_interrupt_is_checked_after_the_alarm_is_set(self):
+        (self.rtc / "since_epoch").write_text(f"{T0}\n")
+        for after in ((413, 11), (412, 0), None):
+            with self.subTest(after):
+                tool, real = self.load(), os.sync
+                (self.rtc / "wakealarm").write_text("\n")
+                (self.run_dir / "rango-sleep-alarm-proven").write_text("b1 412 10\n")
+                irq = [(412, 10)]
+                tool["interrupts"] = lambda: irq[0]
+
+                def sync():
+                    irq[0] = after
+                with unittest.mock.patch.object(os, "sync", sync), self.assertRaises(SystemExit):
+                    tool["arm"]()
+                self.assertFalse(self.dog_log.exists())
+                tool["disarm"](self.rtc)
+                self.assertEqual(int(self.rtc.joinpath("wakealarm").read_text()), 0)
+
+    def test_service_watchdogs_rest_last_and_come_back_first(self):
+        self.clock()
+        self.call("arm")
+        alarm = self.rtc.joinpath("wakealarm").read_text()
+        self.assertEqual(self.dog_log.read_text(), f"no {alarm}")
+        self.call("disarm")
+        self.assertEqual(self.dog_log.read_text(), f"no {alarm}yes {alarm}")
+        self.call("disarm")
+        self.assertEqual(self.dog_log.read_text(), f"no {alarm}yes {alarm}")
+
+    def test_service_watchdogs_that_were_off_stay_off(self):
+        self.clock()
+        self.dogs.write_text("no\n")
+        self.call("arm")
+        self.call("disarm")
+        self.assertFalse(self.dog_log.exists())
+
+    def test_a_refused_sleep_leaves_the_service_watchdogs_alone(self):
+        self.clock(fires=False)
+        self.call("arm", ok=False)
+        self.call("disarm")
+        self.assertFalse(self.dog_log.exists())
+
+    def test_faults_of_either_part_do_not_keep_the_other(self):
+        self.clock()
+        fault = self.root / "dog-fault"
+        fault.touch()
+        self.assertIn("returned non-zero", self.call("arm", ok=False))
+        fault.unlink()
+        self.call("arm")
+        # systemctl fails: the alarm is taken back, the note stays for the next try
+        fault.touch()
+        tool = self.load()
+        with unittest.mock.patch("sys.argv", ["x", "disarm"]), self.assertRaises(subprocess.CalledProcessError):
+            tool["main"]()
+        self.assertEqual(int(self.rtc.joinpath("wakealarm").read_text()), 0)
+        fault.unlink()
+        # the clock fails: the watchdogs are back before that
+        tool["clock"] = unittest.mock.Mock(side_effect=OSError(5, "EIO"))
+        with unittest.mock.patch("sys.argv", ["x", "disarm"]), self.assertRaises(OSError):
+            tool["main"]()
+        self.assertEqual(self.dogs.read_text(), "yes\n")
 
     def test_the_note_of_the_test_has_to_fit(self):
         self.clock()
@@ -268,10 +343,8 @@ class Settings(unittest.TestCase):
         text = (SYSTEMD / "system/systemd-suspend.service.d/10-omamobile-rango-alarm.conf").read_text()
         s = [x for x in text.splitlines() if x and x[0] not in "#["]
         # no "-" or "+" in front: a failure has to stop the sleep
-        self.assertEqual(s, ["ExecStartPre=/usr/bin/systemctl service-watchdogs no",
-                             "ExecStartPre=/usr/lib/omamobile/rango-sleep-alarm arm",
-                             "ExecStopPost=/usr/lib/omamobile/rango-sleep-alarm disarm",
-                             "ExecStopPost=/usr/bin/systemctl service-watchdogs yes"])
+        self.assertEqual(s, ["ExecStartPre=/usr/lib/omamobile/rango-sleep-alarm arm",
+                             "ExecStopPost=/usr/lib/omamobile/rango-sleep-alarm disarm"])
 
     def test_installed(self):
         with tempfile.TemporaryDirectory() as d:

@@ -22,14 +22,22 @@ this one and wakes for the first.
 
 An alarm counts as ours only after the kernel took it and it read back; with
 any doubt it is left alone and runs out. disarm compares and then clears, in
-two steps: the kernel offers no way to do it in one. A program that sets the
-same clock's wakealarm for the same second in between loses its alarm. None
-on this phone uses that file.
+two steps: the kernel offers no way to do it in one. A program that puts its
+own alarm into the same clock's wakealarm in between loses it, whatever its
+time. None on this phone uses that file.
+
+systemd's service watchdogs count on CLOCK_MONOTONIC, and that clock runs
+through s2idle here: Rango's kernel has no CPU idle states that would stop it.
+Every service is frozen meanwhile, its last ping can be 90 s old when the
+sleep begins, and at the thaw systemd would abort it. So arm turns them off as
+its last step, and disarm turns them on again first, if it was arm that
+turned them off.
 
 A sleep written straight to /sys/power/state (rtcwake -m) passes by all this.
 """
 import os
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -37,10 +45,12 @@ from pathlib import Path
 ALARM_S = 90
 PROOF_S = 3         # the clock counts whole seconds
 PROOF_WAIT_S = 8
+SYSTEMCTL = os.environ.get("RANGO_SLEEP_SYSTEMCTL", "/usr/bin/systemctl")
 ROOT = Path(os.environ.get("RANGO_SLEEP_ROOT", "/"))
 POLL_S = float(os.environ.get("RANGO_SLEEP_POLL", "0.1"))
 RUN = ROOT / "run/omamobile"
 ARMED, PROVEN = RUN / "rango-sleep-alarm", RUN / "rango-sleep-alarm-proven"
+WATCHDOGS = RUN / "rango-sleep-watchdogs-off"     # arm turned them off
 
 
 def need(ok, why):
@@ -148,23 +158,44 @@ def arm():
     if not proven():
         prove(rtc)
     os.sync()       # now, so that the kernel's own does not eat into the time
-    number, count = own_interrupt()
     when = set_alarm(rtc, ALARM_S)
-    print(f"alarm at {when}, in {ALARM_S} s, interrupt {number} came {count} times so far")
+    need(proven(), "the clock's interrupt is not the one that was tested")
+    watchdogs_off()
+    print(f"alarm at {when}, in {ALARM_S} s, interrupt and count: {interrupts()}")
+
+
+def service_watchdogs(*state):
+    return subprocess.run([SYSTEMCTL, "service-watchdogs", *state], check=True, timeout=10,
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def watchdogs_off():
+    if service_watchdogs() == "yes":
+        WATCHDOGS.write_text("yes\n")
+        service_watchdogs("no")
+
+
+def watchdogs_back():
+    if WATCHDOGS.exists():
+        service_watchdogs("yes")
+        WATCHDOGS.unlink()
 
 
 def main():
     need(sys.argv[1:] in (["arm"], ["disarm"]), "use: arm | disarm")
     if sys.argv[1] == "disarm":
-        rtc, when = clock(), ours()
-        if rtc:
-            disarm(rtc)
-            if when:
-                print(f"awake at {now(rtc)}, the alarm was for {when}, interrupt and count: {interrupts()}")
+        try:
+            watchdogs_back()
+        finally:
+            rtc, when = clock(), ours()
+            if rtc:
+                disarm(rtc)
+                if when:
+                    print(f"awake at {now(rtc)}, the alarm was for {when}, interrupt and count: {interrupts()}")
         return
     try:
         arm()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
         need(False, e)
 
 

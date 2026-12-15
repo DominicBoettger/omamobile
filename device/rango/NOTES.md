@@ -111,7 +111,7 @@ with 105 s. `rtcwake -m` and writes to `/sys/power/state` go around this:
 don't use them.
 
 systemd's service watchdogs rest for the length of a sleep (`systemctl
-service-watchdogs no`, in the same drop-in): their clock runs on in s2idle.
+service-watchdogs no`, by the same tool): their clock runs on in s2idle.
 
 ## Realtime threads ask for speed themselves (2026-12-16)
 
