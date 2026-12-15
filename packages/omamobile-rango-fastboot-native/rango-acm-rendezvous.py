@@ -44,11 +44,11 @@ DROPIN = Path(f"/run/systemd/system/{UNIT}.d/86-return-prototype.conf")
 DROPIN_DATA = f"[Service]\nExecStart=\nExecStart=/usr/bin/python3 {SCRIPT} serve\nStandardError=null\n"
 NATIVE = Path("/usr/bin/rango-fastboot-native")
 # The native helper releases this tool drives: 0.1.1-19 (pairing K2.2 and
-# K2.3, on the phone) and 0.1.1-20 (the same helper pairing K2.3 and K2.4).
+# K2.3, on the phone) and 0.1.1-21 (the same helper pairing K2.3 and K2.5).
 # Each hash pins exactly that file; both have watchdogs_ready().
 NATIVE_HASHES = (
     "19ae8ab68e9a4bb22abca7beb20e8448ea1768775197656d55d6f5ec4fc2a931",  # 0.1.1-19
-    "7c19c075da78ce1b54269a7d21da88eb9193085148f5e594c5c0ca4e3e7a0b29",  # 0.1.1-20
+    "b7028872e7ad2ffdbeb2f00f642c49e27e216273c1af82275cd66b034ff7db85",  # 0.1.1-21
 )
 PREFIX = b"RANGO-RETURN1 "
 MAX_LINE = 4096
