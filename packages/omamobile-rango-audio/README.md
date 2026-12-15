@@ -1,6 +1,6 @@
 # Rango protected daily speakers (D1)
 
-Pair 0.1.5-5 with d120 0.1.6-5 only. Gain 6 and PCM 817 stay the ceiling
+Pair 0.1.5-6 with d120 0.1.6-6 only. Gain 6 and PCM 817 stay the ceiling
 and media plays at gain 1 until the speaker protection is shown to act;
 this package raises nothing.
 
@@ -24,10 +24,13 @@ S16_LE); PipeWire and WirePlumber use the policy of this package. The
 speaker route uses DSP TX5 on each side; AMP Enable is a request on the
 interlocked card, never a power write.
 
-Each stream with both speakers requested starts the pair 3 s after its
-TDM clock started (an absolute BOOTTIME point). Before the start the
-card's EP1 progress, both sides' levels and routes with the AMP outputs
-off and the stream are checked, and a first sample of both sides is taken.
+Each stream with both speakers requested starts the pair once the AoC is
+seen to read it steadily after its clock edge: three advances without a gap
+of 20 ms and 15 ms of sound, about 35 ms after the edge. If that does not
+come within a second, the stream stays silent and nothing is sent to the
+amplifiers. Before the start both sides' levels and routes with the AMP
+outputs off and the reading, right before the first DSP command, are
+checked, and a first sample of both sides is taken.
 Then the reset cutoff is armed; PUP, GLOBAL, RUNNING with PLL lock, DSP EN
 and CLOCK_OK, then AMP left and right follow within an absolute 30 ms
 deadline. The start runs in a FIFO thread of its own, behind the cutoff's
@@ -47,6 +50,10 @@ for the start's FIFO thread, which turns both AMPs off, pauses under GLOBAL
 and powers down with PDN_DONE before the guard disarms. A fault and a
 removal trip the cutoff and stop in place. System sleep is refused while a
 stream or its cleanup is pending.
+
+Known limit: a stream that is stopped after the first DSP command and before
+the AMPs are on, some 40 ms of every start, leaves the pair refused until
+the next boot.
 
 A second stream in the same boot meets a DSP that has run before: its PLAY
 is accepted only after a stop verified down to READY with LAST_CMD PAUSE.
@@ -82,5 +89,5 @@ hold for any writer.
 ## Build and verification
 
 Run `test/all` in this directory (alsa-utils and alsa-ucm-conf enable the
-UCM parser test). The modules come from d120 0.1.6-5, built from the
+UCM parser test). The modules come from d120 0.1.6-6, built from the
 Linux revision pinned in its `build-zero`.

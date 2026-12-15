@@ -1,11 +1,11 @@
 # Rango protected daily speaker modules (D1)
 
-Pair d120 0.1.6-5 with 0.1.5-5 only. Built by `build-zero` from the Linux
+Pair d120 0.1.6-6 with 0.1.5-6 only. Built by `build-zero` from the Linux
 revision pinned there, for the d120 release. Install into
 `updates/` for that release; never replace a running module.
 
 * snd-soc-cs35l43: both speakers start as one guarded daily stream at
-  the 3 s clock point within a 30 ms start deadline; a 20 ms pair
+  the clock point within a 30 ms start deadline; a 20 ms pair
   sample renews an independent 100 ms reset cutoff while the AMPs are
   on; every fault latches the reset until reboot. Gain 6 and PCM 817
   stay the read-only ceiling. The test window, tone and protection
