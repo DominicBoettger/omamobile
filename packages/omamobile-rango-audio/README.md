@@ -1,9 +1,8 @@
-# Rango protected daily speakers (D1)
+# Rango protected daily speakers and earpiece (D1)
 
-Pair 0.1.5-1 with d120 0.1.6-1 only. Speakers only: the earpiece follows
-in D1b, so calls have no earpiece with this pair. Gain 6 and PCM 817 stay
-the ceiling and media plays at gain 1 until the speaker protection is
-shown to act; this package raises nothing.
+Pair 0.1.5-2 with d120 0.1.6-2 only. Gain 6 and PCM 817 stay the ceiling
+and media plays at gain 1 until the speaker protection is shown to act;
+this package raises nothing.
 
 ## Boot
 
@@ -39,12 +38,19 @@ both AMPs off, pauses under GLOBAL and powers down with PDN_DONE before
 the guard disarms. System sleep is refused while a stream or its cleanup
 is pending.
 
-A left-only request keeps both AMPs off. The tick, span and EP1 limits
-are model values until the silent measurement; they are not a
-hardware latency guarantee. The cutoff does not prove protection.
+A second stream in the same boot meets a DSP that has run before: its PLAY
+is accepted only after a stop verified down to READY with LAST_CMD PAUSE.
+
+The UCM Earpiece device plays through the left amplifier alone at gain 1,
+past the speaker DSP (`PCM Source` ASPRX1 with `L Earpiece Switch` on).
+Outside this mode a left-only request keeps both AMPs off.
+
+The tick, span and EP1 limits are model values until the silent
+measurement; they are not a hardware latency guarantee. The cutoff does
+not prove protection.
 
 ## Build and verification
 
 Run `test/all` in this directory (alsa-utils and alsa-ucm-conf enable the
-UCM parser test). The modules come from d120 0.1.6-1, built from the
+UCM parser test). The modules come from d120 0.1.6-2, built from the
 Linux revision pinned in its `build-zero`.

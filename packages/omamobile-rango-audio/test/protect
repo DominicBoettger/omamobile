@@ -59,6 +59,8 @@ with tempfile.TemporaryDirectory() as root:
     old = {'card': '5c1e7e59e4897aecddf19085bb12776f20f1eff6fd8a075fa7bcb80fe9c2b621',
            'codec': '7d52a04d3b8e885b4bd8562b34e5b0a703d2fae97d35a5793c316f51ed35262d'}
     assert mod['CARD_NOTE'] not in old.values() and mod['CODEC_NOTE'] not in old.values()
+    # Nor the codec of 0.1.5-1, which refuses a warm start.
+    assert mod['CODEC_NOTE'] != 'b8244380838e2f49d029a136d0f569c198f1a177afd3c428a628ce8d39113466'
     assert mod['CARD_NOTE'] != mod['CODEC_NOTE']
     module = root/'module'
     fw = root/'fw'
