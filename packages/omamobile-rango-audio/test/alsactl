@@ -22,8 +22,9 @@ if command -v udevadm >/dev/null; then udevadm verify "$rules" >/dev/null; fi
 mkdir "$tmp/bin"
 cat > "$tmp/bin/alsactl" <<'STUB'
 #!/bin/bash
-echo "$*" >> "$calls"
-[[ $2 != "${broken:-}" ]]
+[[ $# == 3 && $1 == -- ]] || { echo "unguarded $*" >> "$calls"; exit 1; }
+echo "$2 $3" >> "$calls"
+[[ $3 != "${broken:-}" ]]
 STUB
 chmod 755 "$tmp/bin/alsactl"
 export calls=$tmp/calls PATH=$tmp/bin:$PATH
@@ -56,8 +57,17 @@ for id in '' 1 'a b' $'a\nb'; do
 done
 rm "$sys/class/sound/card1/id"
 run 1 restore 'restore lgaaocaudio_1\n'
+for id in -g --ignore -- -; do
+  echo "$id" > "$sys/class/sound/card2/id"
+  run 1 restore "restore $id\n"
+done
 rm "$sys/class/sound/card2/device"
-run 1 restore 'restore lgaaocaudio_1\n'
+echo virtual > "$sys/class/sound/card2/id"
+run 1 restore 'restore virtual\n'
+for id in lgaaocaudio lgaaocaudio_1; do
+  echo "$id" > "$sys/class/sound/card2/id"
+  run 1 restore ''
+done
 ln -s nowhere "$sys/class/sound/card2/device"
 run 1 restore ''
 for args in '' nrestore 'store x'; do

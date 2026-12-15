@@ -21,6 +21,13 @@ for card in "${root:-}"/sys/class/sound/card*; do
     rc=1
     continue
   fi
-  alsactl "$1" "$id" || rc=1
+  # The Rango card always has its platform device.
+  if [[ -z $device && $id == lgaaocaudio* ]]; then
+    echo "${card##*/}: $id without its device" >&2
+    rc=1
+    continue
+  fi
+  # An id may look like an option, and alsactl without a card takes them all.
+  alsactl -- "$1" "$id" || rc=1
 done
 exit "$rc"
