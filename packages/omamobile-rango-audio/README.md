@@ -8,7 +8,7 @@ applies only up to the test boundary.
 
 # Rango protected daily speakers (D1)
 
-Pair 0.1.5-7.2 with d120 0.1.6-7.2 only. Gain 6 and PCM 817 stay the ceiling
+Pair 0.1.5-7.3 with d120 0.1.6-7.3 only. Gain 6 and PCM 817 stay the ceiling
 and media plays at gain 1 until the speaker protection is shown to act;
 this package raises nothing.
 
@@ -33,7 +33,7 @@ speaker route uses DSP TX5 on each side; AMP Enable is a request on the
 interlocked card, never a power write.
 
 With both speakers requested, the driver first checks that the AoC
-consumes data from this stream. It requires three or more advances less
+consumes data from this stream. Only advances dated at or after both clock edges count. It requires three or more advances less
 than 20 ms apart, spanning at least 15 ms and consuming at least 15 ms
 of audio after the first advance. The driver binds the EP1 epoch and
 rechecks progress before PLAY. Without steady progress by the one-second
@@ -106,5 +106,5 @@ hold for any writer.
 ## Build and verification
 
 Run `test/all` in this directory (alsa-utils and alsa-ucm-conf enable the
-UCM parser test). The modules come from d120 0.1.6-7.2, built from the
+UCM parser test). The modules come from d120 0.1.6-7.3, built from the
 Linux revision pinned in its `build-zero`.
