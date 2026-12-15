@@ -1,6 +1,6 @@
 # Rango protected daily speakers (D1)
 
-Pair 0.1.5-3 with d120 0.1.6-3 only. Gain 6 and PCM 817 stay the ceiling
+Pair 0.1.5-4 with d120 0.1.6-4 only. Gain 6 and PCM 817 stay the ceiling
 and media plays at gain 1 until the speaker protection is shown to act;
 this package raises nothing.
 
@@ -30,10 +30,14 @@ card's EP1 progress, both sides' levels and routes with the AMP outputs
 off and the stream are checked, and a first sample of both sides is taken.
 Then the reset cutoff is armed; PUP, GLOBAL, RUNNING with PLL lock, DSP EN
 and CLOCK_OK, then AMP left and right follow within an absolute 30 ms
-deadline. The codec logs the start's samples and the times of its arm, AMP
-attempt and first renewal once the stream is off. While the AMPs are on, a guard samples both sides every 20 ms
-(enables, state, clock, sticky faults, levels, routes, EP1 progress)
-and renews an independent reset cutoff to 100 ms. Any failed or missing
+deadline. The start runs in a FIFO thread of its own, behind the cutoff's
+worker, so that a busy CPU cannot use that time up. Once the stream is off
+the codec logs the start's samples and the points in time of the start and
+the stop, each with its thread, CPU, scheduling class and the time the
+thread had waited for a CPU.
+
+While the AMPs are on, a guard samples both sides every 20 ms (enables,
+state, clock, sticky faults, levels, routes, EP1 progress) and renews an independent reset cutoff to 100 ms. Any failed or missing
 sample trips the cutoff: both codecs are held in reset until the next
 boot. A stop (trigger, close, XRUN, route change, suspend, remove) turns
 both AMPs off, pauses under GLOBAL and powers down with PDN_DONE before
@@ -74,5 +78,5 @@ hold for any writer.
 ## Build and verification
 
 Run `test/all` in this directory (alsa-utils and alsa-ucm-conf enable the
-UCM parser test). The modules come from d120 0.1.6-3, built from the
+UCM parser test). The modules come from d120 0.1.6-4, built from the
 Linux revision pinned in its `build-zero`.

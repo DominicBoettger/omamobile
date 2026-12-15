@@ -1,6 +1,6 @@
 # Rango protected daily speaker modules (D1)
 
-Pair d120 0.1.6-3 with 0.1.5-3 only. Built by `build-zero` from the Linux
+Pair d120 0.1.6-4 with 0.1.5-4 only. Built by `build-zero` from the Linux
 revision pinned there, for the d120 release. Install into
 `updates/` for that release; never replace a running module.
 

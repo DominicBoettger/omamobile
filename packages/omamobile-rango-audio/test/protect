@@ -63,6 +63,8 @@ with tempfile.TemporaryDirectory() as root:
     assert mod['CODEC_NOTE'] != 'b8244380838e2f49d029a136d0f569c198f1a177afd3c428a628ce8d39113466'
     # Nor that of 0.1.5-2, which arms the start deadline before its first sample.
     assert mod['CODEC_NOTE'] != 'ec7a785dcdb260e882cd1c68f3666f7a1bc945e03d41424ceb34cb5f8823d725'
+    # Nor that of 0.1.5-3, whose start a busy CPU can hold past its deadline.
+    assert mod['CODEC_NOTE'] != 'f09821ffa51e14523bb40a9842848fa44c16e94916b5f8b7502486288e18966d'
     assert mod['CARD_NOTE'] != mod['CODEC_NOTE']
     module = root/'module'
     fw = root/'fw'
