@@ -54,6 +54,53 @@ with tempfile.TemporaryDirectory() as root:
             status.unlink()
             assert not mod['ready']()
             status.write_text(line)
+    # The loaded pair must be exactly the paired build, both notes.
+    notes = {'card': b'card-note', 'codec': b'codec-note'}
+    old = {'card': '5c1e7e59e4897aecddf19085bb12776f20f1eff6fd8a075fa7bcb80fe9c2b621',
+           'codec': '7d52a04d3b8e885b4bd8562b34e5b0a703d2fae97d35a5793c316f51ed35262d'}
+    assert mod['CARD_NOTE'] not in old.values() and mod['CODEC_NOTE'] not in old.values()
+    assert mod['CARD_NOTE'] != mod['CODEC_NOTE']
+    module = root/'module'
+    fw = root/'fw'
+    fw.mkdir()
+    assets = {}
+    for name in mod['ASSETS']:
+        (fw/name).write_bytes(name.encode())
+        assets[name] = mod['digest'](fw/name)
+    (dt/'status').write_bytes(b'disabled\0')
+    card = module/'snd_soc_lga_aoc/notes/.note.gnu.build-id'
+    codec = module/'snd_soc_cs35l43/notes/.note.gnu.build-id'
+    for path in (card, codec):
+        path.parent.mkdir(parents=True)
+    card.write_bytes(notes['card'])
+    codec.write_bytes(notes['codec'])
+    pins = {'CARD_NOTE': mod['digest'](card), 'CODEC_NOTE': mod['digest'](codec)}
+
+    def inputs(**over):
+        with patch.dict(g, MODULE=module, FW=fw, DT=dt, ASSETS=assets, private=lambda *a: None,
+                        **{**pins, **over}):
+            mod['inputs']()
+
+    inputs()
+    reject(lambda: inputs(CODEC_NOTE=old['codec']))
+    reject(lambda: inputs(CARD_NOTE=old['card']))
+    reject(lambda: inputs(CARD_NOTE=pins['CODEC_NOTE'], CODEC_NOTE=pins['CARD_NOTE']))
+    for path in (card, codec):
+        data = path.read_bytes()
+        path.write_bytes(data + b'x')
+        reject(inputs)
+        path.unlink()
+        reject(inputs)
+        path.write_bytes(data)
+    inputs()
+    (module/'snd_soc_cs35l43/parameters').mkdir()
+    (module/'snd_soc_cs35l43/parameters/standby_test').touch()
+    reject(inputs)
+    (module/'snd_soc_cs35l43/parameters/standby_test').unlink()
+    (module/'spi18_enable').mkdir()
+    reject(inputs)
+    (module/'spi18_enable').rmdir()
+    inputs()
     tmp = root/'input'
     for failure in ('mount', 'unshare', 'modprobe', 'ready', None):
         calls = []
@@ -79,4 +126,4 @@ with tempfile.TemporaryDirectory() as root:
                 assert calls[-1] == 'umount'
             if failure in ('mount', 'unshare'):
                 assert 'modprobe' not in calls
-print('ok - paired status, failed staging, enumeration and teardown')
+print('ok - paired status, module pair notes, failed staging, enumeration and teardown')
