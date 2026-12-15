@@ -385,8 +385,56 @@ static void short_start(void)
 	reset(); rango_daily.receiver = true; clk(0); clk(1); pmu(0); point(0); in_check = gap; assert(run()); refused();
 	reads_at = now; card_on = true; point(0); assert(run() && rx_starts == 1);
 }
+/* A previous look may be reported only after both clock callbacks. */
+static void clock_run(void)
+{
+    for (int first = 0; first < 2; first++) {
+        for (int offset = -1; offset <= 1; offset++) {
+            for (int span = -1; span <= 1; span++) {
+                for (int bytes = -1; bytes <= 1; bytes++) {
+                    reset();
+                    prepare();
+                    cs35l43_ep1_read(card, now, 480);
+                    assert(!cs35l43_set_tdm_clock(&comp[first], true));
+                    now += 1000;
+                    cs35l43_ep1_read(card, now, 960);
+                    assert(!rango_ep1.first_at && !rango_ep1.run);
+                    now += 1000;
+                    assert(!cs35l43_set_tdm_clock(&comp[1-first], true));
+                    u64 edge = now;
+                    now += 2500000;
+                    cs35l43_ep1_read(card - 1, now, 4096);
+                    cs35l43_ep1_read(card, edge + offset, 1440);
+                    assert(rango_ep1.read == 1440 && rango_ep1.read_at == edge + offset);
+                    assert(rango_ep1.run == (offset >= 0));
+                    if (offset < 0) {
+                        assert(!rango_ep1.first_at);
+                        now += 5000000;
+                        cs35l43_ep1_read(card, now, 1920);
+                    }
+                    u64 start = offset < 0 ? now : edge + offset;
+                    u64 base = rango_ep1.read;
+                    assert(rango_ep1.first_at == start && rango_ep1.run_from == base);
+                    now = start + 7500000;
+                    cs35l43_ep1_read(card, now, base + 1440);
+                    assert(cs35l43_ep1_ready(&amp[0], false, 0) == -EAGAIN);
+                    now = start + 15000000 + span;
+                    cs35l43_ep1_read(card, now, base + 2880 + bytes);
+                    int expect = span < 0 || bytes < 0 ? -EAGAIN : 0;
+                    for (int i = 0; i < 2; i++)
+                        assert(cs35l43_ep1_ready(&amp[i], false, 0) == expect);
+                    cs35l43_ep1_stopping(card);
+                    assert(cs35l43_ep1_ready(&amp[0], true, 0) == -ECANCELED);
+                    assert(!rango_ep1.bound);
+                }
+            }
+        }
+    }
+}
+
 int main(void)
 {
+    clock_run();
 	/* The usual way: both requests first, the second clock point queues. */
 	ready(); assert(run() && starts == 1 && rango_daily.active && !run());
 	/* Another sync over the running stream queues nothing. */
