@@ -22,6 +22,7 @@ install -d \
 install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mirrorlist"
 install -Dm644 vendor/systemd/logind.conf.d/10-omamobile-lid.conf "$destination/usr/lib/systemd/logind.conf.d/10-omamobile-lid.conf"
 install -Dm644 vendor/systemd/journald.conf.d/10-omamobile-rango.conf "$destination/usr/lib/systemd/journald.conf.d/10-omamobile-rango.conf"
+install -Dm644 vendor/sysctl.d/10-omamobile-rango-uclamp.conf "$destination/usr/lib/sysctl.d/10-omamobile-rango-uclamp.conf"
 install -Dm644 vendor/systemd/sleep.conf.d/10-omamobile.conf "$destination/usr/lib/systemd/sleep.conf.d/10-omamobile.conf"
 install -Dm644 vendor/systemd/system/systemd-suspend.service.d/10-omamobile-rango-alarm.conf "$destination/usr/lib/systemd/system/systemd-suspend.service.d/10-omamobile-rango-alarm.conf"
 install -Dm755 bin/rango-sleep-alarm "$destination/usr/lib/omamobile/rango-sleep-alarm"
