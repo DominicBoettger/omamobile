@@ -1,6 +1,6 @@
 # Rango protected daily speakers (D1)
 
-Pair 0.1.5-6 with d120 0.1.6-6 only. Gain 6 and PCM 817 stay the ceiling
+Pair 0.1.5-7 with d120 0.1.6-7 only. Gain 6 and PCM 817 stay the ceiling
 and media plays at gain 1 until the speaker protection is shown to act;
 this package raises nothing.
 
@@ -98,5 +98,5 @@ hold for any writer.
 ## Build and verification
 
 Run `test/all` in this directory (alsa-utils and alsa-ucm-conf enable the
-UCM parser test). The modules come from d120 0.1.6-6, built from the
+UCM parser test). The modules come from d120 0.1.6-7, built from the
 Linux revision pinned in its `build-zero`.
