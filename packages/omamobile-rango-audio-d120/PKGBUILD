@@ -2,19 +2,19 @@
 # Protected daily speakers. Build from the Linux revision pinned in build-zero.
 pkgname=omamobile-rango-audio-d120
 pkgver=0.1.6
-pkgrel=7
+pkgrel=8
 pkgdesc="Rango protected daily speaker modules for the d120 kernel"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"
 license=(GPL-2.0-only)
-depends=(kmod 'omamobile-rango-audio=0.1.5-7')
+depends=(kmod 'omamobile-rango-audio=0.1.5-8')
 options=(!strip !debug)
 _release=7.3.0-rc6-omamobile-push1-rango-pcieclass-fdba4580451c-u1-d120
 source=(snd-soc-cs35l43.ko snd-soc-lga-aoc.ko spi18-enable.ko)
 noextract=("${source[@]}")
 sha256sums=(
-  6a0da184d4ef0e441f8733309ea55ac89ee9286afbfdbcf0f76110672b583cae
-  c26130558a4f052087d5bb6525e0e045da2c3d77747bc17234e2f4653daee2da
+  1ada0a26f550498e2430b67a4e24d69f5cfc8f8a486cef68f0d515694ec25a55
+  00ac325e12a9d6854eede00b7595f4fb6bb02c0804f2bd22650889ebaf3eb1bf
   1b153ac60908ff0b756b269be17f80ee4382bb7d9c76737335effa492d115c0d
 )
 

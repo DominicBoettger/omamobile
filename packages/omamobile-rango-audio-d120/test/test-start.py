@@ -22,21 +22,22 @@ def fn(name):
     raise SystemExit(f"{name}: not found")
 
 
-EP1 = ["cs35l43_ep1_begin", "cs35l43_ep1_error", "cs35l43_ep1_run", "cs35l43_ep1_advance", "cs35l43_ep1_read",
-       "cs35l43_ep1_write", "cs35l43_ep1_fault", "cs35l43_ep1_unbind", "cs35l43_ep1_check", "cs35l43_ep1_steady"]
+EP1 = ["cs35l43_ep1_at_end", "cs35l43_ep1_stopping", "cs35l43_stop_requested", "cs35l43_stop_before_arm", "cs35l43_ep1_validate", "cs35l43_play_permitted", "cs35l43_ep1_begin", "cs35l43_ep1_error", "cs35l43_ep1_run", "cs35l43_ep1_advance", "cs35l43_ep1_read",
+       "cs35l43_ep1_write", "cs35l43_ep1_fault", "cs35l43_ep1_unbind", "cs35l43_ep1_check", "cs35l43_ep1_ready", "cs35l43_ep1_steady"]
 state = codec[:codec.index("} rango_ep1;\n") + 13]
 state = state[state.rindex("static struct {\n"):]
 limits = "".join(re.findall(r"^#define CS35L43_(?:EP1_|CLOCK_)\w+\t.*\n", codec, re.M))
 STOP = codec[codec.index("struct cs35l43_stop {\n"):]
 STOP = STOP[:STOP.index("};\n") + 3]
 NAMES = ["cs35l43_trial_valid", "cs35l43_daily_halt", "cs35l43_daily_drain", "cs35l43_start_queue", "cs35l43_clock_look", "cs35l43_start_refused",
-         "cs35l43_play_cold", "cs35l43_daily_start", "cs35l43_receiver_start", "cs35l43_receiver_sync", "cs35l43_amp_sync",
+         "cs35l43_play_cold", "cs35l43_cold_pair", "cs35l43_warm_play", "cs35l43_daily_start", "cs35l43_receiver_start", "cs35l43_receiver_sync", "cs35l43_amp_sync",
          "cs35l43_start_work", "cs35l43_stop_run", "cs35l43_stop_enter", "cs35l43_request",
          "cs35l43_request_stop_work", "cs35l43_main_amp_event", "cs35l43_member", "cs35l43_clock_fire",
          "cs35l43_clock_work", "cs35l43_clock_stop_work", "cs35l43_set_tdm_clock"]
 
 HARNESS = r'''
 #include <assert.h>
+#define max(a,b) ((a)>(b)?(a):(b))
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -135,7 +136,7 @@ static void kthread_flush_work(struct kthread_work *w)
 	while (w->pending) assert(step());
 }
 struct device { int x; };
-struct cs35l43_protection { bool playing, initialized, error, off_error, tdm_running, play_attempted, pause_attempted; u64 epoch; int spi; };
+struct cs35l43_protection { struct { int result; struct { int state; } mailbox; } trace; bool playing, initialized, error, off_error, tdm_running, play_attempted, pause_attempted; u64 epoch; int spi; };
 struct snd_soc_component { struct cs35l43_private *p; };
 struct cs35l43_private {
 	struct device *dev; struct cs35l43_protection *protection; struct snd_soc_component *component;
@@ -152,7 +153,7 @@ static u64 mark_at;
 static struct cs35l43_mark cs35l43_mark_now(void) { return (struct cs35l43_mark){ ++mark_at }; }
 static struct {
 	struct hrtimer timer; struct work_struct work; struct kthread_worker *starter; struct kthread_work start;
-	struct mutex gate, setup; bool was_warm, cancelled, halted; unsigned int played; struct cs35l43_mark halt_call, halt; bool active, receiver, rx, r_refused;
+	struct mutex gate, setup; bool was_warm, cancelled, ended, halted; unsigned int played; struct cs35l43_mark halt_call, halt; bool active, receiver, rx, r_refused;
 	atomic_t live, missed; u64 ticks; bool active_; int puts; bool starting, prearm; u64 gen, start_gen; struct cs35l43_mark halt_queued, halt_entry;
 } rango_daily;
 static bool gate_held(void) { return rango_daily.gate.held; }
@@ -187,14 +188,18 @@ static void cs35l43_daily_fault(int e) { trips++; }
 static void cs35l43_receiver_check_(void) {}
 static int start_rc;
 /* What the checks before PLAY take, and what happens during them. */
-struct cs35l43_trial { int x; };
+struct cs35l43_trial { u64 end; bool before_play,running[2]; };
+#define CS35L43_AUDIO_STATE_RUNNING 2
+#define cs35l43_daily_armed(t) cs35l43_trial_valid((t)->end)
 static struct { struct cs35l43_trial start; } rango_trials;
 static struct cs35l43_trial *cs35l43_trial_init(struct cs35l43_trial *t) { return t; }
 static void (*in_check)(void); static u64 check_ns;
+static u64 write_ns; static int stage;
 static int plays[2], level_rc, inject; static unsigned int left_gate;
+static void feed(void);
 static int cs35l43_levels_(void)
 {
-	now += check_ns;
+	now += check_ns; if (check_ns) feed();
 	if (in_check) { void (*f)(void) = in_check; in_check = NULL; f(); }
 	return level_rc;
 }
@@ -208,9 +213,10 @@ static int prot_command(struct cs35l43_private *a, bool play)
 	if (!a->side) {
 		left_gate = rango_daily.gate.acquisitions;
 		if (inject == 1) return -ECANCELED;
-		if (inject == 2) level_rc = -EIO;
+		if (inject == 2) return -EIO;
 		if (inject == 3) stream_rc = -ECANCELED;
 		if (inject == 4) now += 20 * NSEC_PER_MSEC;
+        now += write_ns;
 	} else {
 		assert(plays[0] == plays[1]);
 		assert(rango_daily.gate.acquisitions == left_gate + rango_daily.was_warm);
@@ -218,16 +224,58 @@ static int prot_command(struct cs35l43_private *a, bool play)
 	}
 	return 0;
 }
+
+static int prot_prepare_play(struct cs35l43_private *a)
+{
+    assert(!gate_held() && plays[0]==plays[1]);
+    stage = a->side + 1;
+    return inject == 6+a->side ? -EIO : 0;
+}
+static int prot_send_play(struct cs35l43_private *a)
+{
+    assert(stage == 2+a->side);
+    stage++;
+    return prot_command(a, true);
+}
+static void usleep_range(int min, int max)
+{
+    assert(!gate_held() && stage++ == 4 && min==2000 && max==2200);
+    now += 2000000;
+    if (inject == 12) rango_daily.halted=true;
+}
+static int prot_play_reply(struct cs35l43_private *a)
+{
+    assert(!gate_held() && stage++ == 5+a->side);
+    return inject == 8+a->side ? -EIO : 0;
+}
+static int prot_apply_play(struct cs35l43_private *a)
+{
+    assert(!gate_held() && stage++ == 7+a->side);
+    return inject == 10+a->side ? -EIO : 0;
+}
 #define BIT(n) (1U << (n))
 #define cs35l43_pair_history() 0
 
 static int start_(int *n)
 { assert(in_work && rango_lock.held && bound_() && rango_daily.active && rango_daily.starting && !rango_daily.halted); (*n)++; return start_rc; }
-static int cs35l43_daily_power(struct cs35l43_trial *t, u64 g) { assert(plays[0] && plays[1]); return start_(&starts); }
+static int cs35l43_warm_play(struct cs35l43_trial *t);
+static int cs35l43_daily_power(struct cs35l43_trial *t, u64 g) {
+    if (rango_daily.was_warm) {
+        assert(!plays[0] && !plays[1]);
+        armed_ = true;
+        t->end = now + 30000000;
+        t->before_play = true;
+        int ret = cs35l43_warm_play(t);
+        if (ret) return ret;
+        assert(!t->before_play);
+    }
+    assert(plays[0] && plays[1]); return start_(&starts);
+}
 static int cs35l43_receiver_power(struct cs35l43_trial *t, u64 g) { assert(!plays[0] && !plays[1]); return start_(&rx_starts); }
 static void cs35l43_report_save(struct cs35l43_trial *t, u64 s, int rc) {}
+static bool cs35l43_stop_requested(void);
 static int cs35l43_start_failed(struct cs35l43_private *a, struct cs35l43_trial *t, int ret)
-{ rango_daily.starting = rango_daily.active = false; return cs35l43_pair_off(a, ret); }
+{ rango_daily.starting = rango_daily.active = false; return cs35l43_pair_off(a, ret == -ECANCELED && rango_daily.cancelled && cs35l43_stop_requested() ? 0 : ret); }
 static void cs35l43_cutoff_trip(const char *w) { trips++; }
 static void feed(void);
 '''
@@ -406,11 +454,60 @@ int main(void)
 	for (int j=1; j<=5; j++) {
 		ready(); inject=j;
 		assert(run() && plays[0]==1 && plays[1]==(j==5) && !starts && faults);
-		assert(rango_daily.played == (j==1 ? 0 : 1));
+		assert(rango_daily.played == (j<=2 ? 0 : 1));
 		inject=stream_rc=0;
 	}
 	ready(); rango_daily.was_warm=true; assert(run() && starts && rango_daily.played==3);
-	puts("START_TEST=PASS"); return 0;
+
+    for (int j=6; j<=11; j++) {
+        ready(); inject=j;
+        assert(run() && !starts && faults && stage==(j<8 ? j-5 : j-2));
+        assert(rango_daily.played == (j<8 ? 0 : 3));
+        inject=0;
+    }
+    ready(); inject=12;
+    assert(run() && plays[0] && plays[1] && !starts && rango_daily.cancelled && stage==9);
+    inject=0;
+    for (int j=-1;j<=1;j++) {
+        ready(); feed(); card_on=false;
+        now=rango_ep1.read_at+10000000+j;
+        assert(run());
+        if (j<0) assert(starts && stage==9);
+        else {
+            refused();
+            assert(amp[0].clock_pending);
+            card_on=true; point(0);
+            assert(run() && starts && stage==9);
+        }
+        ready(); feed(); card_on=false;
+        now=rango_ep1.read_at+5000000;
+        write_ns=15000000+j;
+        assert(run() && plays[0]);
+        assert((j<0 && plays[1] && starts) || (j>=0 && !plays[1] && !starts && faults));
+        write_ns=0;
+        ready(); feed(); card_on=false;
+        rango_ep1.written_at=now-90000000-j;
+        assert(run());
+        if (j<0) assert(starts);
+        else refused();
+    }
+
+    for (int warm=0; warm<=1; warm++) {
+        ready(); rango_daily.was_warm=warm;
+        cs35l43_ep1_stopping(0);
+        cs35l43_ep1_stopping(card-1);
+        assert(run() && starts && plays[1]);
+        ready(); rango_daily.was_warm=warm;
+        cs35l43_ep1_stopping(card);
+        assert(run() && !starts && !plays[0] && !plays[1] && !faults && rango_daily.cancelled);
+        ready(); rango_daily.was_warm=warm;
+        assert(run() && starts);
+        cs35l43_ep1_stopping(card);
+        assert(!cs35l43_ep1_check());
+        now += 20 * NSEC_PER_MSEC;
+        assert(cs35l43_ep1_check() == -ENODATA);
+    }
+    puts("START_TEST=PASS"); return 0;
 }
 '''
 

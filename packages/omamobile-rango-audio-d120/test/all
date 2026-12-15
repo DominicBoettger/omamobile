@@ -9,7 +9,7 @@ rev=$(sed -n 's/^rev=//p' ../build-zero)
 [[ $rev =~ ^[0-9a-f]{40}$ ]]
 tmp=$(mktemp -d)
 trap 'rm -rf -- "${tmp:?}"' EXIT
-git -C "$linux" archive "$rev" sound/soc/codecs/cs35l43{.c,-protect.h} | tar -xf - -C "$tmp"
-for suite in start recovery; do
+git -C "$linux" archive "$rev" sound/soc/codecs/cs35l43{.c,-protect.h} sound/soc/google/lga-aoc-audio.c | tar -xf - -C "$tmp"
+for suite in start recovery ep1-counter; do
     python3 -IB "test-$suite.py" "$tmp"
 done

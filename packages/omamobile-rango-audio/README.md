@@ -1,6 +1,6 @@
 # Rango protected daily speakers (D1)
 
-Pair 0.1.5-7 with d120 0.1.6-7 only. Gain 6 and PCM 817 stay the ceiling
+Pair 0.1.5-8 with d120 0.1.6-8 only. Gain 6 and PCM 817 stay the ceiling
 and media plays at gain 1 until the speaker protection is shown to act;
 this package raises nothing.
 
@@ -31,29 +31,29 @@ of audio after the first advance. The driver binds the EP1 epoch and
 rechecks progress before PLAY. Without steady progress by the one-second
 deadline the driver refuses the start before PLAY.
 
-EP1 progress alone cannot establish TDM clock lock. With both outputs
-off the driver checks levels, routes and both DSP histories. On a cold
-start each DSP must report READY with last command zero before PLAY and
-WAITING with last command PLAY afterwards. A warm DSP starts from READY
-with last command PAUSE and can report RUNNING immediately after PLAY.
-Neither response permits AMP enable.
+EP1 progress cannot establish TDM clock lock. A FIFO reader samples
+the independent AoC read counter while the PCM lock may be held by a
+stopping task. The driver dates advances conservatively to the previous
+observation. Data exhaustion cannot authorize a start or a renewal.
 
-After a first pre-power sample the driver arms the reset cutoff. Power-up,
-GLOBAL, the confirmation of both PLL locks, RUNNING, DSP EN and CLOCK_OK,
-the two AMP writes and the first renewal must fit within 30 ms. The FIFO
-worker runs below the reset worker. The timing report is printed after
-shutdown. Its 30 ms window excludes the earlier clock and PLAY phases.
+The driver checks both histories with both outputs off. A cold start
+requires READY with last command zero. One gate covers both cold PLAY
+writes. The driver reserves 10 ms of EP1 read freshness before L and
+checks the 20 ms limit again before R. Both mailboxes must answer
+WAITING with last command PLAY before loading the media deltas.
+
+Warm starts require both media deltas and READY with last command PAUSE.
+The driver arms the cutoff and verifies both GLOBAL enables and PLL
+locks with AMPs off before sending warm PLAY. A stop can interrupt
+between the writes. PAUSE goes only to sides that played. Both sides
+must reach READY. Power-down and fault checks precede reuse. A failed
+verification blocks playback. Do not retry a faulted pair.
+
+The 30 ms start deadline starts before power-up. It includes warm PLAY,
+strict RUNNING, PLL lock, DSP EN and CLOCK_OK confirmation, both AMP
+writes and first renewal. FIFO priority stays below the reset worker.
 The previous -6 build took 75–85 ms from trigger to stream on in 15 silent
 runs. Client frames consumed during startup can be lost.
-
-A controlled stop before arming can interrupt a warm pair between PLAYs.
-On cold starts one gate covers both commands with the outputs off. A stop
-can wait for that gate. An error still stops the sequence immediately.
-After any interrupted PLAY the driver requires verified shutdown, timely
-PAUSE on each side that played, both media deltas applied, both DSPs back
-at READY with last command PAUSE, and fresh checks of faults and stream
-identity before restoring the warm history. A mismatch blocks playback.
-Do not retry a faulted pair. Reboot to preload both sides again.
 
 While the AMPs are on, a guard samples both sides every 20 ms (enables,
 state, clock, sticky faults, levels, routes, EP1 progress) and renews an
@@ -98,5 +98,5 @@ hold for any writer.
 ## Build and verification
 
 Run `test/all` in this directory (alsa-utils and alsa-ucm-conf enable the
-UCM parser test). The modules come from d120 0.1.6-7, built from the
+UCM parser test). The modules come from d120 0.1.6-8, built from the
 Linux revision pinned in its `build-zero`.

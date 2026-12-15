@@ -201,6 +201,8 @@ parts.append(fn(prot, 'static int prot_before_play(struct cs35l43_private *amp)'
 a = prot.index('/*\n * PAUSE outside the paired stop')
 parts.append(prot[a:prot.index('static int prot_pause_poll(', a)])
 parts.append(fn(prot, 'static int prot_pause_poll(struct cs35l43_protection *p, u32 *state)'))
+parts.append('static int cs35l43_play_permitted(void) { return 0; }')
+parts.append(prot[prot.index('static int prot_play_error('):prot.index('static int prot_command_run(')])
 parts.append(fn(prot, 'static int prot_command_run(struct cs35l43_private *amp, bool play)'))
 parts.append(fn(prot, 'static int prot_command(struct cs35l43_private *amp, bool play)'))
 
@@ -466,7 +468,9 @@ struct cs35l43_trial { bool armed; };
 #define regmap_write_bits(...) abort()
 #define cs35l43_patch(...) (abort(),0)
 #define cs35l43_end_watch() 0
+#define cs35l43_cutoff_stopping(...) ((void)0)
 #define cs35l43_cutoff_trip(...) abort()
+#define cs35l43_daily_halt(p) (rango_daily.halted = true)
 #define cs35l43_daily_stop(a,e) (e)
 #undef guard
 #undef prot_sleeping
@@ -479,13 +483,14 @@ struct cs35l43_trial { bool armed; };
 #define cs35l43_cutoff_latched() latched
 static int irq, sleeping, armed, latched, rango_irq_lock;
 static struct { int lock; u64 bound, epoch; int error; } rango_ep1;
+#define cs35l43_stop_requested() false
 #define cs35l43_ep1_unbind() ((void)0)
 #define cs35l43_report_flush(...) ((void)0)
 static int verified;
 static int cs35l43_verify_off(struct regmap *m) {verified++;return 0;}
 """
 parts.insert(0,'#include <stdlib.h>\n')
-parts=[s.replace('struct device *dev;', 'struct device *dev; bool amp_powered; u64 clock_epoch;').replace('bool active, mode_busy','u64 gen; unsigned played; bool was_warm, cancelled, starting, halted, rx, active, mode_busy') for s in parts]
+parts=[s.replace('struct device *dev;', 'struct device *dev; bool amp_powered; u64 clock_epoch;').replace('bool active, mode_busy','u64 gen; unsigned played; bool was_warm, cancelled, ended, starting, halted, rx, active, mode_busy') for s in parts]
 parts.append(extra)
 parts.append(fn(codec,'static int cs35l43_pair_off(struct cs35l43_private *amp, int fault)\n{'))
 for f in ('cs35l43_pair_history', 'cs35l43_abort_side', 'cs35l43_abort_finish'):
