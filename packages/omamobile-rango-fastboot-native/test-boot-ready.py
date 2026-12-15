@@ -43,6 +43,9 @@ K22_IMAGE = "e3c52458d2e6f7bf55ff9c2466ede32dc384290e18f504b1407ae2559138078c"
 # K2.4 and its boot image, paired by 0.1.1-20 only and refused now.
 K24_NOTES = bytes.fromhex((here / "kernel-laguna-k2-5-3.notes.hex").read_text())
 K24_IMAGE = "854690a42556a02c340691f4da26a14f66ee2fc1f7cd34c088b697b0f44866d2"
+# K2.3 and its boot image, paired by 0.1.1-19 to -21 and refused now.
+K23_NOTES = bytes.fromhex((here / "kernel-laguna-k2-4.notes.hex").read_text())
+K23_IMAGE = "2a87efde4be2d6d5cc1176a89fb144bbdc845a6b776a8f6adfb0b6d860f4c4c4"
 # The d120 kernel and its boot image, paired by 0.1.1-13 and -14 and refused now.
 D120_NOTES = bytes.fromhex((here / "kernel-d120-wdt-aoc.notes.hex").read_text())
 D120_IMAGE = "4c490743241fd2a82c2a0f6bb769a50fe04808ffb1b8941971307401f9835016"
@@ -214,7 +217,7 @@ class BootReadyTests(unittest.TestCase):
         self.assertTrue({signal.SIGTERM, signal.SIGINT, signal.SIGHUP} <= self.machine.held_during_write)
         self.assertNotIn(signal.SIGTERM, signal.pthread_sigmask(signal.SIG_BLOCK, []))
 
-    def test_the_k25_pair_marks_slot_b_too(self):
+    def test_the_k26_pair_marks_slot_b_too(self):
         self.machine.values["/sys/kernel/notes"] = code["PAIRED_BUILDS"][1][0]
         self.machine.boot_b = code["PAIRED_BUILDS"][1][1]
         self.assertEqual(self.main(), 0)
@@ -305,35 +308,40 @@ class BootReadyTests(unittest.TestCase):
             "K1 kernel, d120 image": lambda m: setattr(m, "boot_b", D120_IMAGE),
             # the K1 pair that 0.1.1-14 and -15 accepted, whole or mixed
             "K1 pair": lambda m: (m.values.update({"/sys/kernel/notes": K1_NOTES}), setattr(m, "boot_b", K1_IMAGE)),
-            "K1 kernel, K2.3 image": lambda m: m.values.update({"/sys/kernel/notes": K1_NOTES}),
-            "K2.3 kernel, K1 image": lambda m: setattr(m, "boot_b", K1_IMAGE),
+            "K1 kernel, K2.5 image": lambda m: m.values.update({"/sys/kernel/notes": K1_NOTES}),
+            "K2.5 kernel, K1 image": lambda m: setattr(m, "boot_b", K1_IMAGE),
             # the K2 pair that 0.1.1-15 and -16 accepted, whole or mixed
             "K2 pair": lambda m: (m.values.update({"/sys/kernel/notes": K2_NOTES}), setattr(m, "boot_b", K2_IMAGE)),
-            "K2 kernel, K2.3 image": lambda m: m.values.update({"/sys/kernel/notes": K2_NOTES}),
-            "K2.3 kernel, K2 image": lambda m: setattr(m, "boot_b", K2_IMAGE),
+            "K2 kernel, K2.5 image": lambda m: m.values.update({"/sys/kernel/notes": K2_NOTES}),
+            "K2.5 kernel, K2 image": lambda m: setattr(m, "boot_b", K2_IMAGE),
             # the K2.1 pair that 0.1.1-16 to -18 accepted, whole or mixed
             "K2.1 pair": lambda m: (m.values.update({"/sys/kernel/notes": K21_NOTES}), setattr(m, "boot_b", K21_IMAGE)),
-            "K2.1 kernel, K2.3 image": lambda m: m.values.update({"/sys/kernel/notes": K21_NOTES}),
-            "K2.3 kernel, K2.1 image": lambda m: setattr(m, "boot_b", K21_IMAGE),
-            "K2.5 kernel, K2.1 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K21_IMAGE)),
+            "K2.1 kernel, K2.5 image": lambda m: m.values.update({"/sys/kernel/notes": K21_NOTES}),
+            "K2.5 kernel, K2.1 image": lambda m: setattr(m, "boot_b", K21_IMAGE),
+            "K2.6 kernel, K2.1 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K21_IMAGE)),
             # the K2.2 pair that 0.1.1-18 and -19 accepted, whole or mixed
             "K2.2 pair": lambda m: (m.values.update({"/sys/kernel/notes": K22_NOTES}), setattr(m, "boot_b", K22_IMAGE)),
-            "K2.2 kernel, K2.3 image": lambda m: m.values.update({"/sys/kernel/notes": K22_NOTES}),
-            "K2.3 kernel, K2.2 image": lambda m: setattr(m, "boot_b", K22_IMAGE),
-            "K2.5 kernel, K2.2 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K22_IMAGE)),
+            "K2.2 kernel, K2.5 image": lambda m: m.values.update({"/sys/kernel/notes": K22_NOTES}),
+            "K2.5 kernel, K2.2 image": lambda m: setattr(m, "boot_b", K22_IMAGE),
+            "K2.6 kernel, K2.2 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K22_IMAGE)),
             # the K2.4 pair that 0.1.1-20 accepted, whole or mixed
             "K2.4 pair": lambda m: (m.values.update({"/sys/kernel/notes": K24_NOTES}), setattr(m, "boot_b", K24_IMAGE)),
-            "K2.4 kernel, K2.3 image": lambda m: m.values.update({"/sys/kernel/notes": K24_NOTES}),
-            "K2.3 kernel, K2.4 image": lambda m: setattr(m, "boot_b", K24_IMAGE),
-            "K2.5 kernel, K2.4 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K24_IMAGE)),
+            "K2.4 kernel, K2.5 image": lambda m: m.values.update({"/sys/kernel/notes": K24_NOTES}),
+            "K2.5 kernel, K2.4 image": lambda m: setattr(m, "boot_b", K24_IMAGE),
+            "K2.6 kernel, K2.4 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K24_IMAGE)),
+            # the K2.3 pair that 0.1.1-19 to -21 accepted, whole or mixed
+            "K2.3 pair": lambda m: (m.values.update({"/sys/kernel/notes": K23_NOTES}), setattr(m, "boot_b", K23_IMAGE)),
+            "K2.3 kernel, K2.5 image": lambda m: m.values.update({"/sys/kernel/notes": K23_NOTES}),
+            "K2.5 kernel, K2.3 image": lambda m: setattr(m, "boot_b", K23_IMAGE),
+            "K2.6 kernel, K2.3 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K23_IMAGE)),
             # the superseded K2.2 pair that 0.1.1-17 accepted, whole or mixed
             "K2.2-1 pair": lambda m: (m.values.update({"/sys/kernel/notes": K22_OLD_NOTES}), setattr(m, "boot_b", K22_OLD_IMAGE)),
-            "K2.2-1 kernel, K2.3 image": lambda m: m.values.update({"/sys/kernel/notes": K22_OLD_NOTES}),
-            "K2.3 kernel, K2.2-1 image": lambda m: setattr(m, "boot_b", K22_OLD_IMAGE),
-            "K2.5 kernel, K2.2-1 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K22_OLD_IMAGE)),
+            "K2.2-1 kernel, K2.5 image": lambda m: m.values.update({"/sys/kernel/notes": K22_OLD_NOTES}),
+            "K2.5 kernel, K2.2-1 image": lambda m: setattr(m, "boot_b", K22_OLD_IMAGE),
+            "K2.6 kernel, K2.2-1 image": lambda m: (m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}), setattr(m, "boot_b", K22_OLD_IMAGE)),
             # each paired kernel only with its own boot image
-            "K2.3 kernel, K2.5 image": lambda m: setattr(m, "boot_b", code["PAIRED_BUILDS"][1][1]),
-            "K2.5 kernel, K2.3 image": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}),
+            "K2.5 kernel, K2.6 image": lambda m: setattr(m, "boot_b", code["PAIRED_BUILDS"][1][1]),
+            "K2.6 kernel, K2.5 image": lambda m: m.values.update({"/sys/kernel/notes": code["PAIRED_BUILDS"][1][0]}),
         }.items():
             with self.subTest(name):
                 self.ready.unlink(missing_ok=True)
@@ -408,11 +416,11 @@ class BootReadyTests(unittest.TestCase):
 
 class PinTests(unittest.TestCase):
     def test_pins_match_the_helper_and_the_kernel_record(self):
-        k23_notes = bytes.fromhex((here / "kernel-laguna-k2-4.notes.hex").read_text())
         k25_notes = bytes.fromhex((here / "kernel-laguna-k2-5-6.notes.hex").read_text())
+        k26_notes = bytes.fromhex((here / "kernel-laguna-k2-6.notes.hex").read_text())
         self.assertEqual(code["PAIRED_BUILDS"], (
-            (k23_notes, "2a87efde4be2d6d5cc1176a89fb144bbdc845a6b776a8f6adfb0b6d860f4c4c4"),
-            (k25_notes, "2c166eb6e9f02cb37b29a5bb7c9bbad210ae7a9e8e2238a00902e90e827b4a22")))
+            (k25_notes, "2c166eb6e9f02cb37b29a5bb7c9bbad210ae7a9e8e2238a00902e90e827b4a22"),
+            (k26_notes, "0e21e45cd51fedb3da39e41c8b9a3a4db10da6d43dd1148b7e65a5f559ab759c")))
         self.assertEqual(helper["PAIRED_NOTES"], tuple(paired for paired, _ in code["PAIRED_BUILDS"]))
         self.assertEqual(helper["BOOT_MARKERS"], (str(code["PENDING"]), str(code["READY"])))
 
