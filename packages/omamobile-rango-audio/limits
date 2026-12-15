@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: MIT
-# Protection candidate. No gain increase. Keep media at gain 1.
+# Protected daily cap until the protection is shown to act. Media at gain 1.
 max_gain=6
 max_pcm=817
-review_hold=1

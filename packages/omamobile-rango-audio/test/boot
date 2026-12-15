@@ -100,11 +100,9 @@ echo 'gsa_aoc_state: 3 (active)' > "$dbg/info"
 stop_test board
 echo 'gsa_aoc_state: 0 (inactive)' > "$dbg/info"
 [[ ! -s $root/modules ]]
-sed -i "/^review_hold=/d" "$root/usr/lib/omamobile/rango-audio.limits"
-stop_test policy
-echo review_hold=0 >> "$root/usr/lib/omamobile/rango-audio.limits"
-stop_test policy
 echo review_hold=1 >> "$root/usr/lib/omamobile/rango-audio.limits"
+stop_test policy
+sed -i "/^review_hold=/d" "$root/usr/lib/omamobile/rango-audio.limits"
 mv "$d/driver" "$d/unbound"
 stop_test preload
 mv "$d/unbound" "$d/driver"
@@ -119,19 +117,38 @@ modprobe() {
 stop_test preload
 rmdir "$root/proc/asound/lgaaocaudio"
 modprobe() { echo "$1" >> "$root/modules"; }
-# Change the state between enumeration and marking the held boot.
+# Change the state between enumeration and the AoC start.
 (
   amps_bound() { echo online > "$dbg/services"; }
-  stop_test hold
+  stop_test activate
   echo offline > "$dbg/services"
   amps_bound() { mkdir "$root/proc/asound/lgaaocaudio"; }
-  stop_test hold
+  stop_test activate
   rmdir "$root/proc/asound/lgaaocaudio"
 )
+# The AoC starts but never offers all four services and both PCMs.
+(
+  timeout() { shift; "$@"; }
+  rc=0
+  set +e
+  (set -e; run_boot) > "$root/output" 2>&1
+  rc=$?
+  set -e
+  [[ $rc != 0 ]]
+  grep -Fxq "AUDIO_BOOT=STOP step=online rc=$rc" "$root/output"
+  [[ -e $dbg/load && -e $dbg/start && -e $root/run/omamobile-rango-audio.attempted ]]
+  [[ $(grep -c '^AUDIO_BOOT=' "$root/output") == 1 ]]
+)
+rm "$dbg/load" "$dbg/start" "$root/run/omamobile-rango-audio.attempted"
 : > "$root/modules"
-(run_boot) > "$root/held.log" 2>&1
-cmp "$root/held.log" <(printf '%s\n' AUDIO_HELD=1 AUDIO_BOOT=HELD)
-stop_test policy
-stop_test arguments --continue current
+(run_boot) > "$root/online.log" 2>&1
+cmp "$root/online.log" <(printf '%s\n' AUDIO_BOOT=ONLINE)
+[[ $(cat "$dbg/load") == google/aoc-rango.bin && $(cat "$dbg/start") == 1 ]]
+[[ -e $root/run/omamobile-rango-audio.attempted ]]
 [[ $(cat "$root/modules") == $'snd-soc-lga-aoc\nsnd-soc-wm-adsp\nsnd-soc-cs35l43\nspi18-enable' ]]
-echo 'ok - held protection preload, no continuation, boot verdicts'
+# Exactly one start per boot.
+(
+  if (run_boot) > "$root/again.log" 2>&1; then exit 1; fi
+  grep -Eq '^AUDIO_BOOT=STOP step=board rc=[1-9]' "$root/again.log"
+)
+echo 'ok - protection preload, one AoC start, boot verdicts'

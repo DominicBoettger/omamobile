@@ -1,6 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
-# Silent diagnostic only. This package has no AoC activation path.
+# Protected daily start: checks, the speaker DSP preload with the AoC
+# offline, then one AoC start. No reload or unload on failure. The
+# executor can recover by disabling the unit at boot.
 set -euo pipefail
 
 fail() { echo "Rango audio: $*" >&2; exit 1; }
@@ -39,6 +41,14 @@ wait_for() {
   fail "timeout waiting for $1"
 }
 
+online() {
+  local svc
+  for svc in audio_output_control audio_input_control audio_playback1 audio_capture0; do
+    grep -Eq "^[[:space:]]+[0-9]+ $svc( |$)" "$dbg/services" || return 1
+  done
+  [[ -d $root/proc/asound/lgaaocaudio/pcm0p && -d $root/proc/asound/lgaaocaudio/pcm0c ]]
+}
+
 offline() {
   local path
   for path in "$root/proc/asound/lgaaocaudio" "$root/run/omamobile-rango-audio.attempted"; do
@@ -57,9 +67,8 @@ boot() {
   step=policy
   local review_hold=
   source "$root/usr/lib/omamobile/rango-audio.limits"
-  [[ $review_hold == 1 && $max_gain == 6 && $max_pcm == 817 ]] || fail "invalid review flag"
-  local held=$root/run/omamobile-rango-audio.held id
-  [[ ! -e $held && ! -L $held ]] || fail "review pending"
+  # The daily cap until the protection is shown to act; no review hold.
+  [[ -z $review_hold && $max_gain == 6 && $max_pcm == 817 ]] || fail "invalid policy"
   step=board
   grep -zqx 'google,lga-rango' "$dt/compatible" || fail "wrong board"
   expect "$aoc/status" okay
@@ -88,19 +97,20 @@ boot() {
   expect "$spi/status" disabled
   "$root/usr/lib/omamobile/rango-protect" || fail "preload failed"
   wait_for amps_bound 15
-  step=hold
+  step=activate
   offline
-  id=$(cat "$root/proc/sys/kernel/random/boot_id") || fail "boot id unavailable"
-  [[ -n $id ]] || fail "invalid hold"
-  (umask 077; set -C; echo "$id" > "$held") || fail "hold failed"
-  echo AUDIO_HELD=1
+  (set -C; : > "$root/run/omamobile-rango-audio.attempted") || fail "already attempted"
+  timeout 180 bash -c 'printf %s "$1" > "$2"' _ "$fw" "$dbg/load"
+  timeout 60 bash -c 'printf 1 > "$1"' _ "$dbg/start"
+  step=online
+  wait_for online 80
 }
 
 verdict() {
   local rc=$1
   trap - EXIT
-  if ((rc == 0)) && [[ $step == held ]]; then
-    echo AUDIO_BOOT=HELD
+  if ((rc == 0)) && [[ $step == ready ]]; then
+    echo AUDIO_BOOT=ONLINE
   else
     ((rc)) || rc=1
     echo "AUDIO_BOOT=STOP step=$step rc=$rc" >&2
@@ -116,7 +126,7 @@ run_boot() {
   trap 'exit 129' HUP
   release=${release:-$(uname -r)}
   boot "$@"
-  step=held
+  step=ready
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
