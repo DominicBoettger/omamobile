@@ -112,3 +112,12 @@ don't use them.
 
 systemd's service watchdogs rest for the length of a sleep (`systemctl
 service-watchdogs no`, by the same tool): their clock runs on in s2idle.
+
+## Realtime threads ask for speed themselves (2026-12-16)
+
+Kernels from K2.5-8 on have utilization clamping. The kernel would give
+every realtime thread a minimum of 1024, which only CPU 7 reaches. The
+phone's Android sets that default to 0 (`init.pixel-perf.rc`), and so does
+`sysctl.d/10-omamobile-rango-uclamp.conf` in `omamobile-device-rango`
+0.1.5-7. A thread that has to start in time, as the one that starts the
+speakers, sets its own minimum.
