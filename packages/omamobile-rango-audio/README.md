@@ -1,10 +1,14 @@
-# TEST ONLY. No AMP enable. Interrupt PLAY and measure the next start. Never install for daily use.
+# TEST ONLY. No AMP enable. Never install for daily use.
 
-The following describes the underlying production driver.
+This build interrupts starts at a selected boundary. Cold interruptions
+precede GLOBAL. Warm interruptions occur after verified GLOBAL with AMP
+disabled. A successful follow-up stops after the confirmation and route
+checks without enabling an AMP. The production behavior described below
+applies only up to the test boundary.
 
 # Rango protected daily speakers (D1)
 
-Pair 0.1.5-7.1 with d120 0.1.6-7.1 only. Gain 6 and PCM 817 stay the ceiling
+Pair 0.1.5-7.2 with d120 0.1.6-7.2 only. Gain 6 and PCM 817 stay the ceiling
 and media plays at gain 1 until the speaker protection is shown to act;
 this package raises nothing.
 
@@ -28,48 +32,49 @@ S16_LE); PipeWire and WirePlumber use the policy of this package. The
 speaker route uses DSP TX5 on each side; AMP Enable is a request on the
 interlocked card, never a power write.
 
-Each stream with both speakers requested starts the pair once the AoC is
-seen to read it steadily after its clock edge: at least three advances less
+With both speakers requested, the driver first checks that the AoC
+consumes data from this stream. It requires three or more advances less
 than 20 ms apart, spanning at least 15 ms and consuming at least 15 ms
-of audio after the first advance. The steady reading can take about
-35 ms. The beginning of a stream can still be lost before AMP enable. If that does not
-come within a second, the stream stays silent and nothing is sent to the
-amplifiers. Before the start both sides' levels and routes with the AMP
-outputs off and the reading, right before the first DSP command, are
-checked, and a first sample of both sides is taken.
-Then the reset cutoff is armed; PUP, GLOBAL, RUNNING with PLL lock, DSP EN
-and CLOCK_OK, then AMP left and right follow within an absolute 30 ms
-deadline. The start runs in a FIFO thread of its own, behind the cutoff's
-worker and ahead of every normal task. Once the stream is off the codec
-logs the start's samples and the points in time of the start and the stop,
-each with its thread, CPU, scheduling class and the time the thread had
-waited for a CPU.
+of audio after the first advance. The driver binds the EP1 epoch and
+rechecks progress before PLAY. Without steady progress by the one-second
+deadline the driver refuses the start before PLAY.
 
-An interruption before arming can leave the pair with different mailbox
-histories. Only a verified common READY state after PAUSE, with both
-media deltas applied, can qualify for warm restart. The driver checks
-both histories before sending the left PLAY and checks each again before
-its own PLAY. After a cold interruption following only the left PLAY the
-next start stays blocked. Reboot to preload both sides again.
+EP1 progress cannot establish TDM clock lock. A FIFO reader samples
+the independent AoC read counter while the PCM lock may be held by a
+stopping task. The driver dates advances conservatively to the previous
+observation. Data exhaustion cannot authorize a start or a renewal.
+
+The driver checks both histories with both outputs off. A cold start
+requires READY with last command zero. One gate covers both cold PLAY
+writes. The driver reserves 10 ms of EP1 read freshness before L and
+checks the 20 ms limit again before R. Both mailboxes must answer
+WAITING with last command PLAY before loading the media deltas.
+
+Warm starts require both media deltas and READY with last command PAUSE.
+The driver arms the cutoff and verifies both GLOBAL enables and PLL
+locks with AMPs off before sending warm PLAY. A stop can interrupt
+between the writes. PAUSE goes only to sides that played. Both sides
+must reach READY. Power-down and fault checks precede reuse. A failed
+verification blocks playback. Do not retry a faulted pair.
+
+The 30 ms start deadline starts before power-up. It includes warm PLAY,
+strict RUNNING, PLL lock, DSP EN and CLOCK_OK confirmation, both AMP
+writes and first renewal. FIFO priority stays below the reset worker.
+The previous -6 build took 75–85 ms from trigger to stream on in 15 silent
+runs. Client frames consumed during startup can be lost.
 
 While the AMPs are on, a guard samples both sides every 20 ms (enables,
 state, clock, sticky faults, levels, routes, EP1 progress) and renews an
 independent reset cutoff to 100 ms. Any failed or missing sample trips the
 cutoff: both codecs are held in reset until the next boot.
 
-A stop (trigger, close, XRUN, route change, suspend) has 30 ms from its
-request. The thread that asks for it ends the renewals at once and waits
-for the start's FIFO thread, which turns both AMPs off, pauses under GLOBAL
-and powers down with PDN_DONE before the guard disarms. A fault and a
-removal trip the cutoff and stop in place. System sleep is refused while a
-stream or its cleanup is pending.
-
-Known limit: a stream that is stopped after the first DSP command and before
-the AMPs are on, some 40 ms of every start, leaves the pair refused until
-the next boot.
-
-A second stream in the same boot meets a DSP that has run before: its PLAY
-is accepted only after a stop verified down to READY with LAST_CMD PAUSE.
+For an armed pair the first controlled stop ends renewals under the gate
+and shortens the deadline to the earlier of the existing deadline and
+30 ms from halt. Time waiting to acquire the gate is separate. The FIFO
+worker waits for any in-flight guard sample, disables both AMPs, checks
+PAUSE while GLOBAL remains on, and verifies power-down with PDN_DONE
+before disarming. A fault or removal during playback trips the cutoff.
+System sleep is refused while a stream or its cleanup is pending.
 
 There is no earpiece yet: its first start on the phone failed the digital
 check and left the speakers off until the next boot. The codec refuses
@@ -77,9 +82,8 @@ check and left the speakers off until the next boot. The codec refuses
 register access, the UCM has no such device, and a left-only request keeps
 both AMPs off.
 
-The tick, span and EP1 limits are model values until the silent
-measurement; they are not a hardware latency guarantee. The cutoff does
-not prove protection.
+The guard limits give no hardware latency guarantee. A clean cutoff
+does not demonstrate thermal or excursion limiting.
 
 ## Saved mixer state
 
@@ -102,5 +106,5 @@ hold for any writer.
 ## Build and verification
 
 Run `test/all` in this directory (alsa-utils and alsa-ucm-conf enable the
-UCM parser test). The modules come from d120 0.1.6-7.1, built from the
+UCM parser test). The modules come from d120 0.1.6-7.2, built from the
 Linux revision pinned in its `build-zero`.

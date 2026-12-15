@@ -1,20 +1,24 @@
-# TEST ONLY. No AMP enable. Interrupt PLAY and measure the next start. Never install for daily use.
+# TEST ONLY. No AMP enable. Never install for daily use.
 
-The following describes the underlying production driver.
+This build interrupts starts at a selected boundary. Cold interruptions
+precede GLOBAL. Warm interruptions occur after verified GLOBAL with AMP
+disabled. A successful follow-up stops after the confirmation and route
+checks without enabling an AMP. The production behavior described below
+applies only up to the test boundary.
 
 # Rango protected daily speaker modules (D1)
 
-Pair d120 0.1.6-7.1 with 0.1.5-7.1 only. Built by `build-zero` from the Linux
+Pair d120 0.1.6-7.2 with 0.1.5-7.2 only. Built by `build-zero` from the Linux
 revision pinned there, for the d120 release. Install into
 `updates/` for that release; never replace a running module.
 
-* snd-soc-cs35l43: both speakers start as one guarded daily stream at
-  the clock point within a 30 ms start deadline; a 20 ms pair
-  sample renews an independent 100 ms reset cutoff while the AMPs are
-  on; every fault latches the reset until reboot. Gain 6 and PCM 817
-  stay the read-only ceiling. The test window, tone and protection
-  monitor of 0.1.4-32 are gone; `protection` is a read-only status that
-  refuses while a daily stream runs.
+* snd-soc-cs35l43 checks both histories before PLAY. A single gate
+  covers both cold commands. Only verified common warm history permits
+  a warm restart. The 30 ms cutoff starts just before power-up. During
+  playback the driver checks both sides every 20 ms and renews the
+  cutoff to 100 ms from the beginning of a valid sample. The hardware
+  reset latches on a trip. Gain 6 and PCM 817 remain ceilings. The
+  speaker path requires gain 1 and PCM 817. The selector is mandatory in this test build.
 * snd-soc-lga-aoc: the daily card without diagnostic runs, records or
   tone. It reports EP1 consumption and publication per stream to the
   codec and keeps every unconfirmed AoC obligation owed (no suspend,
