@@ -5,6 +5,17 @@
 set -euo pipefail
 exec > >(/usr/bin/systemd-cat -t rango-normal-start) 2>&1
 
+# Every decision also goes to a file in the user's runtime directory. The
+# journal drops its oldest file first, and the user's file spans days, so it
+# can lose these lines while the boot still runs. This one ends with the login.
+record=${XDG_RUNTIME_DIR:-/run/user/$UID}/rango-normal-start.log
+decide() {
+    # shellcheck disable=SC2059
+    printf "$@"
+    # shellcheck disable=SC2059
+    { printf "$@" >>"$record"; } 2>/dev/null || :
+}
+
 profile=/usr/lib/omamobile/rango-powervr-session
 
 # SDDM can start this session before the display controller and the GPU
@@ -56,7 +67,7 @@ for (( try = 0; ; try++ )); do
 done
 
 if ! "$profile/preflight" >/dev/null; then
-    printf '%s\n' RANGO_AUTO_SOFTWARE_PREFLIGHT_FALLBACK
+    decide '%s\n' RANGO_AUTO_SOFTWARE_PREFLIGHT_FALLBACK
     exec /usr/bin/uwsm start -g -1 -e -D Hyprland hyprland.desktop
 fi
 
@@ -75,12 +86,12 @@ session_in_progress() {
 }
 
 if session_in_progress; then
-    printf '%s\n' RANGO_AUTO_SESSION_ALREADY_PRESENT >&2
+    decide '%s\n' RANGO_AUTO_SESSION_ALREADY_PRESENT
     exit 1
 else
     check=$?
     if (( check != 1 )); then
-        printf '%s\n' RANGO_AUTO_SESSION_STATE_UNAVAILABLE >&2
+        decide '%s\n' RANGO_AUTO_SESSION_STATE_UNAVAILABLE
         exit 1
     fi
 fi
@@ -115,7 +126,7 @@ unit_exit() {
             $b.EXIT_STATUS'
 }
 
-printf '%s\n' RANGO_AUTO_POWERVR
+decide '%s\n' RANGO_AUTO_POWERVR
 started=$SECONDS
 cancelled=0
 child=
@@ -147,19 +158,19 @@ wait "$witness" || witness_status=$?
 witness=
 if (( cancelled != 0 )); then exit "$cancelled"; fi
 case "$witness_status" in
-    0) printf '%s\n' RANGO_AUTO_DISPLAY_ADVANCING ;;
-    42) printf '%s\n' RANGO_AUTO_DISPLAY_STALLED ;;
-    *) printf 'RANGO_AUTO_DISPLAY_OBSERVER_STATUS=%s\n' "$witness_status" ;;
+    0) decide '%s\n' RANGO_AUTO_DISPLAY_ADVANCING ;;
+    42) decide '%s\n' RANGO_AUTO_DISPLAY_STALLED ;;
+    *) decide 'RANGO_AUTO_DISPLAY_OBSERVER_STATUS=%s\n' "$witness_status" ;;
 esac
 
 elapsed=$((SECONDS - started))
 if (( status == 0 && witness_status != 42 )); then
     if (( elapsed >= 25 )) || ! compositor_status=$(unit_exit); then exit 0; fi
     if (( cancelled != 0 )); then exit "$cancelled"; fi
-    printf 'RANGO_AUTO_COMPOSITOR_EXIT status=%s\n' "$compositor_status" >&2
+    decide 'RANGO_AUTO_COMPOSITOR_EXIT status=%s\n' "$compositor_status"
     status=$compositor_status
 fi
-printf 'RANGO_AUTO_POWERVR_EXIT status=%d elapsed_s=%d\n' "$status" "$elapsed" >&2
+decide 'RANGO_AUTO_POWERVR_EXIT status=%d elapsed_s=%d\n' "$status" "$elapsed"
 # Ignore signals and failures later in a running desktop session.
 if (( witness_status != 42 && (status >= 128 || elapsed >= 25) )); then exit "$status"; fi
 
@@ -173,16 +184,16 @@ for _ in {1..15}; do
     fi
     if (( check != 1 || cancelled != 0 )); then
         if (( cancelled != 0 )); then exit "$cancelled"; fi
-        printf '%s\n' RANGO_AUTO_SESSION_STATE_UNAVAILABLE >&2
+        decide '%s\n' RANGO_AUTO_SESSION_STATE_UNAVAILABLE
         exit "$status"
     fi
     unset OMAMOBILE_RANGO_NATIVE_120
     if (( witness_status == 42 )); then
-        printf '%s\n' RANGO_AUTO_SOFTWARE_DISPLAY_FALLBACK
+        decide '%s\n' RANGO_AUTO_SOFTWARE_DISPLAY_FALLBACK
     else
-        printf '%s\n' RANGO_AUTO_SOFTWARE_EARLY_EXIT_FALLBACK
+        decide '%s\n' RANGO_AUTO_SOFTWARE_EARLY_EXIT_FALLBACK
     fi
     exec /usr/bin/uwsm start -g -1 -e -D Hyprland hyprland.desktop
 done
-printf '%s\n' RANGO_AUTO_TEARDOWN_INCOMPLETE >&2
+decide '%s\n' RANGO_AUTO_TEARDOWN_INCOMPLETE
 exit "$status"

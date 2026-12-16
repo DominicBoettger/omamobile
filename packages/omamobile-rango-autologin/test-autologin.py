@@ -257,6 +257,29 @@ class Launcher(unittest.TestCase):
         self.assertIn(f"/usr/bin/python3 {LIB}/startup-display-witness.py --launcher-pid", self.text)
         self.assertNotIn("/usr/local/", self.text)
 
+    def decide(self, runtime):
+        block = re.search(r"^record=.*?^\}\n", self.text, re.M | re.S).group(0)
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", block +
+                               "decide '%s\\n' RANGO_AUTO_POWERVR\n"
+                               "decide 'RANGO_AUTO_POWERVR_EXIT status=%d elapsed_s=%d\\n' 3 7\necho END"],
+                              env={"PATH": "/usr/bin", "XDG_RUNTIME_DIR": str(runtime)},
+                              capture_output=True, text=True, check=True)
+
+    def test_decisions_go_to_the_journal_and_the_runtime_directory(self):
+        lines = "RANGO_AUTO_POWERVR\nRANGO_AUTO_POWERVR_EXIT status=3 elapsed_s=7\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.decide(tmp).stdout, lines + "END\n")
+            self.assertEqual((Path(tmp) / "rango-normal-start.log").read_text(), lines)
+
+    def test_a_record_that_cannot_be_written_does_not_stop_the_login(self):
+        out = self.decide("/nonexistent")
+        self.assertEqual((out.stdout[-4:], out.stderr), ("END\n", ""))
+
+    def test_every_decision_is_recorded(self):
+        for line in self.text.splitlines():
+            if "RANGO_AUTO_" in line:
+                self.assertRegex(line, r"\bdecide '")
+
     def test_every_fallback_starts_the_stock_software_session(self):
         fallback = "exec /usr/bin/uwsm start -g -1 -e -D Hyprland hyprland.desktop"
         self.assertEqual(self.text.count(fallback), 2)

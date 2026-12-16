@@ -10,7 +10,9 @@ automatically.
 ## Start sequence
 
 `/usr/lib/omamobile/rango-autologin/omarchy-rango-auto` logs to the journal
-tag `rango-normal-start`.
+tag `rango-normal-start`. Its decisions, the `RANGO_AUTO_` lines, also go to
+`$XDG_RUNTIME_DIR/rango-normal-start.log`: the journal drops its oldest file
+first and can lose them while the boot still runs.
 
 1. **Devices.** It checks, up to 150 times 0.2 seconds apart (about 30
    seconds; the bound counts checks, not elapsed time), until exactly one
