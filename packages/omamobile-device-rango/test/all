@@ -656,7 +656,6 @@ assert_absent '^powervr$' "$tmp/stage/etc/modules-load.d/laguna-rango.conf"
 [[ -f "$tmp/stage/usr/lib/modprobe.d/rango-gpu.conf" ]]
 [[ $(readlink "$tmp/stage/usr/lib/systemd/system/graphical.target.wants/rango-gpu-boot-prepare.service") == ../rango-gpu-boot-prepare.service ]]
 python3 -B "$pkg_dir/test/test-boot-prepare.py" 2>"$tmp/boot-prepare.log" || { cat "$tmp/boot-prepare.log" >&2; fail 'rango-gpu-boot-prepare tests'; }
-[[ $(grep -v '^#' "$tmp/stage/usr/lib/sysctl.d/10-omamobile-rango-uclamp.conf") == '-kernel.sched_util_clamp_min_rt_default = 0' ]] || fail 'realtime clamp default'
 python3 -B "$pkg_dir/test/test-sleep-alarm.py" 2>"$tmp/sleep-alarm.log" || { cat "$tmp/sleep-alarm.log" >&2; fail 'rango-sleep-alarm tests'; }
 
 # 16. Bluetooth coex serialization and bootloader BD_ADDR provisioning scripts.

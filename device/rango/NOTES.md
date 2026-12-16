@@ -113,11 +113,13 @@ don't use them.
 systemd's service watchdogs rest for the length of a sleep (`systemctl
 service-watchdogs no`, by the same tool): their clock runs on in s2idle.
 
-## Realtime threads ask for speed themselves (2026-12-16)
+## Realtime threads keep the kernel's speed boost (2026-12-16)
 
-Kernels from K2.5-8 on have utilization clamping. The kernel would give
-every realtime thread a minimum of 1024, which only CPU 7 reaches. The
-phone's Android sets that default to 0 (`init.pixel-perf.rc`), and so does
-`sysctl.d/10-omamobile-rango-uclamp.conf` in `omamobile-device-rango`
-0.1.5-7. A thread that has to start in time, as the one that starts the
-speakers, sets its own minimum.
+Kernels from K2.5-8 on have utilization clamping, with a default minimum of
+1024 for every realtime thread (`kernel.sched_util_clamp_min_rt_default`).
+The phone's Android sets it to 0 (`init.pixel-perf.rc`), and 0.1.5-7 did too.
+On the phone that made the speakers start too late: 21 to 29 ms from arming
+to the renewed budget in six starts, with 30 ms as the codec's limit. Without
+clamping it had been 25 ms at most in 84 starts. The idle load was the same at
+0 and at 1024. So 0.1.5-8 leaves the kernel's default alone. Setting 0 again
+needs the thread that starts the speakers to ask for its own minimum first.
