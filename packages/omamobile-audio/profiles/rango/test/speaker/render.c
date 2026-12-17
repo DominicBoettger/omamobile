@@ -2,6 +2,7 @@
 // Test-only adapter. Interleaved float stereo on stdin and stdout.
 #include <assert.h>
 #include <stdio.h>
+#define RENDER 1
 #include "../../makeup/makeup.c"
 
 int main(int argc, char **argv)
@@ -24,7 +25,24 @@ int main(int argc, char **argv)
     ports[0][0] = 1;
     d->run(p,95);
     d->deactivate(p);
+    float latency=-1;
+    d->connect_port(p,4,&latency);
     d->activate(p);
+    for (unsigned closed=1; ; closed--) {
+        atomic_store(&p->lid.closed,closed);
+        d->run(p,1024);
+        d->run(p,1024);
+        d->run(p,351);
+        assert(p->s.mix == (closed ? 2399u : 1u));
+        d->run(p,1);
+        assert(p->s.mix == (closed ? 2400u : 0u));
+        assert(p->s.index == (closed ? 96u : 192u));
+        if (!closed) break;
+    }
+    d->deactivate(p);
+    atomic_store(&p->lid.closed,getenv("FOLDED")!=NULL);
+    d->activate(p);
+    assert(latency==2304);
     d->run(p,0);
     size_t n;
     while ((n=fread(io,sizeof(io[0]),quantum,stdin))) {

@@ -70,7 +70,7 @@ def impulse():
 
 h = impulse()
 print("L1 counts", np.abs(h).sum()*32768, flush=True)
-x = np.zeros((48000, 2), dtype="<f4")
+x = np.zeros((57600, 2), dtype="<f4")
 x[4800, 0], x[5000, 1] = 1, -2
 x[8000:9024, 0] = np.sign(h[::-1])
 x[8000:9024, 1] = -np.sign(h[::-1])
@@ -87,6 +87,21 @@ def exercise(gain):
         with open("in", "rb") as f, process(cat + ["-p", "-"], stdin=f) as player:
             time.sleep(.3)
             graph(True)
+            # The dummy ALSA sink contributes zero hardware latency.
+            # Check propagation through the loopback all the way to the client.
+            nodes = json.loads(sp.check_output(["pw-dump"],env=dict(
+                os.environ, XDG_CONFIG_HOME=str(Path("tap").resolve()))))
+            for name in ("Rango.Bound", "Rango.Speaker", "pw-cat"):
+                info, = (i["info"] for i in nodes if i["type"].endswith(":Node") and
+                         i["info"]["props"].get("node.name") == name)
+                latency, = (l for l in info["params"]["Latency"] if l["direction"] == "Input")
+                assert latency["minRate"] == latency["maxRate"] == 2304, latency
+            for ch in ("FL", "FR"):
+                port, = (i["info"] for i in nodes if i["type"].endswith(":Port") and
+                         i["info"]["props"].get("port.alias") == "pw-cat:output_"+ch)
+                latency, = (l for l in port["params"]["Latency"] if l["direction"] == "Input")
+                assert latency["minRate"] == latency["maxRate"] == 2304, latency
+            print("LATENCY=2304 frames", flush=True)
             assert player.wait(timeout=4) == 0
         time.sleep(.15)
     y = np.fromfile("out", dtype="<f4").reshape(-1, 2)
@@ -94,9 +109,9 @@ def exercise(gain):
     # The session may have processed silence before the first graph cycle.
     # Try whole preceding quanta of silence without changing the source.
     errors = []
-    for pad in range(0,8193,256):
+    for pad in range(0,1152,128):
         raw = bytes(pad*8)+(x*gain).tobytes()
-        ref = np.frombuffer(sp.check_output([os.environ["RENDER"]], input=raw), "<f4").reshape(-1, 2)[192+pad:]
+        ref = np.frombuffer(sp.check_output([os.environ["RENDER"]], input=raw), "<f4").reshape(-1, 2)[2304+pad:]
         errors.append(np.max(abs(y[start:start+44000] - ref[:44000])) * 32768)
         if errors[-1] < 1:
             break

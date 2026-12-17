@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 import subprocess as sp
 import sys
+import os
 import numpy as np
 
 scale = 6129 / 3072
@@ -20,6 +21,15 @@ def check(y):
             assert np.max(e[n:]-e[:-n]) < (cap*scale + .501)**2*n
 
 
+# Low enough to keep the shared gain fixed. Fold attenuation at the bell centre.
+tone = .01*np.sin(2*np.pi*3082*np.arange(48000)/48000)
+pair = np.column_stack((tone, tone)).astype("<f4")
+fold = np.frombuffer(sp.check_output([sys.argv[1]], input=pair.tobytes(),
+                                     env=dict(os.environ, FOLDED="1")), "<f4").reshape(-1, 2)
+rms = np.sqrt(np.mean(fold[-24000:].astype(float)**2, axis=0))
+assert abs(20*np.log10(rms[0]/rms[1])+7.3) < .01
+assert np.array_equal(fold[:,1]*32768, render(pair)[:,1])
+
 rng = np.random.default_rng(42)
 x = rng.choice([-1., 1.], size=(48000*64, 2))
 x[::6137] = np.inf, np.nan
@@ -30,7 +40,7 @@ for db in (3, 6):
     check(y)
     assert np.array_equal(y[:100000], render(x[:100000], db, 1))
     assert np.array_equal(y, render(x, db, 1024))
-    z = y[49000:48000*34]
+    z = y[52000:48000*34]
     assert np.max(abs(z[:, 0]+2*z[:, 1])) < .001
 
     # Independent Butterworth + FIR impulse at a level below the knee.
@@ -43,6 +53,6 @@ for db in (3, 6):
     quiet = np.zeros((8192, 2))
     quiet[0, 0] = .125
     out = render(quiet, db)
-    assert not out[:192].any() and not out[:, 1].any()
-    assert np.max(abs(out[192:, 0]-np.fft.irfft(h)[:-192]*.125*2537*scale*10**(db/20))) < .002
+    assert not out[:2304].any() and not out[:, 1].any()
+    assert np.max(abs(out[2304:, 0]-np.fft.irfft(h)[:-2304]*.125*2537*scale*10**(db/20))) < .002
 print('MAKEUP_MODEL=PASS')

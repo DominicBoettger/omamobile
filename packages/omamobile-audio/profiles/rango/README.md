@@ -81,13 +81,24 @@ contents or a persist image in the repository or package.
 `limits` selects the provisional media values used by builds 29 and 30.
 The kernel independently caps gain at code 1, PCM at 817 and boost
 inductor peak at 1800 mA. The latter is not a voice coil current limit.
-The 48 kHz stereo filter links both channels, uses 192 frames of
-look-ahead, a fourth-order 900 Hz high-pass and an S16 peak of 6129.
-The sliding energy and resonator limits use the same output scale.
-The resonator grid is a relative model. A hard graph interruption can
-discard the fade and release stored energy. In one offline music example
-a cut reached 6.84 times the running reference at 400 Hz, Q 3. No
-absolute excursion or continuous thermal limit follows from that number.
+At 48 kHz the folded media profile applies a 3082 Hz bell (Q 0.63,
+−7.3 dB) to the top speaker on L after input sanitation. R has no bell.
+A worker reads logind LidClosed. Open or unavailable selects unity.
+A 2400-frame crossfade preserves filter history across transitions.
+The detector and audio both see the equalised input. A fourth-order
+900 Hz high-pass and FIR precede the shared stereo gain, so limiting
+on either side can affect both outputs.
+
+The planner overlaps two 24 ms gain ramps and reports 2304 frames
+(48 ms) through the LV2 latency port. The public loopback propagates
+this delay to clients. Scheduling and hardware buffering add further
+latency. Peak (6129 S16), sliding energy and resonator limits retain
+the previous scale. The terminal check covers a completed fade only.
+A graph interruption can discard it. In offline tests a hard cut on
+one folded music clip reached 4.606 times the D29 running reference
+(rounded). The earlier filter reached 6.84 on a different dense clip.
+Neither example bounds arbitrary streams or measures physical travel.
+The model gives no absolute excursion or continuous thermal limit.
 
 The private graph constrains ordinary session routing. A process with
 direct ALSA access can bypass the filter at the same hardware ceiling.

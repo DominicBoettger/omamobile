@@ -2,7 +2,7 @@
 # Maintainer: Derek Ross <derekross@gmail.com>
 pkgname=omamobile-audio
 pkgver=$(cat "${startdir:-.}/version")
-pkgrel=3
+pkgrel=4
 pkgdesc="Omamobile AoC audio, UCM profiles and protected Pixel speaker playback"
 arch=(aarch64)
 url="https://github.com/derekross/omamobile"

@@ -9,6 +9,6 @@ trap 'python3 -I -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$D"' EXIT
 source "$lab/../../limits"
 cc -DPROFILE_PEAK="$profile_peak" -O2 -ffp-contract=off "$lab/render.c" -lm -o "$D/render"
 python3 -I "$lab/model.py" "$D/render"
-env -i LV2_PATH="$D/root/usr/lib/lv2" RENDER="$D/render" HOME="$D" PATH=/usr/bin LC_ALL=C PIPEWIRE_REMOTE=t15 PIPEWIRE_RUNTIME_DIR="$D" \
+env -i DBUS_SYSTEM_BUS_ADDRESS=unix:path="$D/no-system" LV2_PATH="$D/root/usr/lib/lv2" RENDER="$D/render" HOME="$D" PATH=/usr/bin LC_ALL=C PIPEWIRE_REMOTE=t15 PIPEWIRE_RUNTIME_DIR="$D" \
  XDG_RUNTIME_DIR="$D" XDG_CONFIG_HOME="$D/config" XDG_DATA_HOME="$D/share" \
  XDG_STATE_HOME="$D/state" GIO_USE_VFS=local dbus-run-session -- python3 -IB "$lab/check.py" "$lab"

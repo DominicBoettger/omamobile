@@ -3,7 +3,8 @@
 -- adjustable graph controls private, including on a failed graph load.
 local raw, input, output = "Rango.Playback", "Rango.Bound", "Rango.Filter"
 local public = "Rango.Speaker"
-local private = { [raw]=true, [input]=true, [output]=true }
+local feed = "Rango.Feed"
+local private = { [feed]=true, [raw]=true, [input]=true, [output]=true }
 
 local graph = [[{
     node.description = "Rango speaker processing"
@@ -83,19 +84,30 @@ local function refresh()
     connect(o, i)
   end
   if not sink then
-    -- Server adapter, one software volume before the clamp. No other
-    -- policy node can be chosen as a fallback for either internal edge.
-    sink = Node("adapter", {
-      ["factory.name"] = "support.null-audio-sink",
-      ["node.name"] = public, ["node.description"] = "Rango Speakers",
-      ["media.class"] = "Audio/Sink", ["priority.session"] = 1500,
-      ["audio.channels"] = 2, ["audio.position"] = "[ FL FR ]",
-      ["audio.rate"] = 48000, ["monitor.channel-volumes"] = true
-    })
-    sink:activate(Feature.Proxy.BOUND)
+    -- A null sink terminates the latency path at its monitor. Forward
+    -- the filter latency to applications through a passive loopback.
+    sink = LocalModule("libpipewire-module-loopback", [[{
+      audio.position = [ FL FR ]
+      audio.rate = 48000
+      audio.channels = 2
+      capture.props = {
+        node.name = Rango.Speaker
+        node.description = "Rango Speakers"
+        media.class = Audio/Sink
+        priority.session = 1500
+        node.autoconnect = false
+      }
+      playback.props = {
+        node.name = Rango.Feed
+        media.class = Rango/Feed
+        node.passive = true
+        node.autoconnect = false
+        adapter.auto-port-config = { mode = dsp position = preserve }
+      }
+    }]], {})
   end
   for _, ch in ipairs({"FL", "FR"}) do
-    connect(p[public..":monitor_"..ch], p[input..":input_"..ch])
+    connect(p[feed..":output_"..ch], p[input..":input_"..ch])
   end
 end
 
@@ -114,9 +126,9 @@ nodes:connect("object-removed", function (_, node)
   local name = ids[id]
   ids[id], hidden[id] = nil, nil
   if private[name] then
-    if sink then sink:request_destroy() end
+    if sink then sink:unload() end
     links, sink = {}, nil
-    if name == raw then module = nil end
+    if name == raw and module then module:unload(); module = nil end
   end
 end)
 ports:connect("object-added", refresh)
