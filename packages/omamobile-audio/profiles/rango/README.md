@@ -1,23 +1,30 @@
 # Rango stereo media profile
 
-This is an inactive profile for the CS35L43 pair on the Pixel 10 Pro Fold.
-The package builds a native LV2 plugin and stages the UCM, PipeWire and
-WirePlumber files in `/usr/share/omamobile-audio/profiles/rango`. Installing
-the package does not select them, enable a service or change another
-device's ALSA or session configuration.
+Build the aarch64 package with `OMAMOBILE_AUDIO_PROFILE=rango makepkg`
+in the Rango image recipe. This selects the profile in the package root
+and adds a subrelease to distinguish it from the generic package. Use
+a device-specific repository for that variant. A generic build stages
+the UCM files and session policy privately and enables no units.
 
 ## Integration contract
 
-Apply the matching kernel series on the Laguna AoC base. The existing
-`device/rango/overlays/aoc.dtso` supplies GSA/AoC board configuration.
-Only add `audio.dtso` with this profile. It enables SPI18 and attaches the
-ordered speaker pair together. The AoC-only overlay must retain the
-unpaired capture path. The kernel requires both speakers, the media
-playback service on EP1 and the TDM0 clock before either amp can run.
+Apply the matching Laguna kernel series and both device overlays.
+The AoC overlay comes from omamobile #1461, outside the base used here.
+It still needs GSA, mailbox 0 and its syscon enabled for capture alone.
+The optional `device/rango/overlays/audio.dtso` supplies these three
+settings until they move to the common AoC overlay. Only this overlay
+enables SPI18 and attaches the ordered speaker pair together. The
+kernel requires both speakers, the media playback service on EP1 and
+the TDM0 clock before either amp can run.
 
-Use a Rango stage in the existing speaker protection service. The stage
-and installation of the policy into the live search paths are still
-pending. Before enabling the profile, verify the following sequence.
+Build both sound drivers as modules. Keep them out of the initramfs.
+The selected profile shadows Laguna's early modules-load list and
+retains its four unrelated entries. The common alias blacklist and
+device install rules block direct and dependency loads through modprobe.
+The existing protection service name gets a Laguna-specific unit because
+the GS201 dependency and platform conditions are incompatible. It starts
+the same watchdog unit with a backend override. Disable any other AoC
+loader. Do not retry startup until a reboot.
 
 1. Match `google,lga-rango`, the device tree and the kernel. Keep the
    modular codec out of early alias loading and ALSA state restore.
@@ -44,7 +51,7 @@ pending. Before enabling the profile, verify the following sequence.
 
 Use the owner's Rango factory image CP4A.261105.040.A1. Extract the vendor
 filesystem read-only. Copy the following files from its `firmware/`
-directory, preserving case, to `/usr/lib/firmware/cirrus/rango/` locally.
+directory, preserving case, to `/usr/lib/firmware/updates/cirrus/rango/` locally.
 
 - `cs35l43-dsp1-spk-prot.wmfw` and `R-cs35l43-dsp1-spk-prot.wmfw`
 - `cs35l43-dsp1-spk-prot.bin` and `R-cs35l43-dsp1-spk-prot.bin`
@@ -54,11 +61,14 @@ Check every SHA256 against the board table in
 `sound/soc/codecs/cs35l43-board.c`. The two model files and the media
 deltas are side-specific. The driver validates sizes and hashes again.
 
+Also provide the extracted AoC image at `/usr/lib/firmware/google/aoc-rango.bin`
+matching the digest in `policy`. The assets and calibration stay local.
+
 For calibration use only this handset's unmounted persist partition.
 Identify it by partition name and verify its device number. Read its
 F2FS filesystem with `ro,norecovery,nodev,nosuid,noexec` in a private
 mount namespace. Copy the complete 48-byte `audio/speaker.cal` to a
-fresh root-only tmpfs directory `/run/rango-dsp-input` (0700), file
+fresh root-only noswap tmpfs in the initial mount namespace at `/run/rango-dsp-input` (0700), file
 `speaker.cal` (0400). Compare privately, unmount and verify the source
 was unchanged. The codec validates both records and reads back each
 side's applied calibration twice. Never put firmware, calibration, their

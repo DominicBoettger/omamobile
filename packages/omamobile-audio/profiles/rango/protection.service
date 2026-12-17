@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Rango speaker calibration and protected AoC start
+Requires=sys-kernel-debug.mount
+After=sys-kernel-debug.mount systemd-modules-load.service systemd-udevd.service local-fs.target omamobile-bt-coex.service
+Wants=omamobile-speaker-watch.service
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+LimitCORE=0
+RemainAfterExit=yes
+# The codec reads calibration from the initial mount namespace.
+# Only the persist reader creates a private mount namespace.
+ExecStart=/usr/lib/omamobile-audio/rango/policy start
+ExecStopPost=/usr/lib/omamobile-audio/rango/policy stop
+TimeoutStartSec=360
+
+[Install]
+WantedBy=multi-user.target

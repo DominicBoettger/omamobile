@@ -41,7 +41,6 @@ either way.
 
 ## Pixel 10 Pro Fold (Rango)
 
-The [Rango media profile](profiles/rango/README.md) is staged for integration.
-It does not enable speaker playback. Keep the existing AoC-only setup until
-the matching kernel, calibration handoff and session policy have been
-validated together. Do not use the GS201 setup sequence on Laguna.
+The [Rango media profile](profiles/rango/README.md) requires a device
+build, matching kernel and overlays. The default build leaves it inactive.
+Do not use the GS201 setup sequence on Laguna.

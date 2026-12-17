@@ -1,0 +1,25 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Apply only to an offline Rango package root, after the common install.
+set -euo pipefail
+cd "$(dirname "$0")"
+root=$(realpath -e -- "${1:?package root}")
+[[ $root != / ]]
+lib=$root/usr/lib
+share=$root/usr/share
+p=$share/omamobile-audio/profiles/rango
+units=$lib/systemd/system
+[[ -f $units/omamobile-speaker-watch.service && -f $p/limits ]]
+install -Dm755 -t "$lib/omamobile-audio/rango" policy protect alsactl
+install -Dm644 modules.conf "$lib/modprobe.d/omamobile-rango-audio.conf"
+install -Dm644 laguna-rango.conf "$root/etc/modules-load.d/laguna-rango.conf"
+install -Dm644 90-alsa-restore.rules "$root/etc/udev/rules.d/90-alsa-restore.rules"
+install -Dm644 alsa-restore.conf "$units/alsa-restore.service.d/omamobile-rango.conf"
+install -Dm644 protection.service "$units/omamobile-speaker-protection.service"
+install -Dm644 watch.conf "$units/omamobile-speaker-watch.service.d/10-rango.conf"
+install -d "$units/multi-user.target.wants"
+ln -s ../omamobile-speaker-protection.service "$units/multi-user.target.wants/"
+install -Dm644 "$p/pipewire.conf" "$share/pipewire/pipewire.conf.d/52-omamobile-rango.conf"
+install -Dm644 "$p/wireplumber.conf" "$share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf"
+install -Dm644 "$p/rango-speaker.lua" "$share/wireplumber/scripts/rango-speaker.lua"
+cp -R "$p/ucm2/." "$share/alsa/ucm2/"
