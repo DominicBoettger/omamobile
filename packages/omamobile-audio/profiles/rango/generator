@@ -15,9 +15,9 @@ generate() {
   [[ -f $lib/modprobe.d/omamobile-rango-audio.conf ]]
   local p=$lib/omamobile-audio/rango
   mkdir -p "$out"/{omamobile-speaker-watch.service.d,alsa-restore.service.d,multi-user.target.wants}
-  ln -s "$p/watch.conf" "$out/omamobile-speaker-watch.service.d/10-rango.conf"
-  ln -s "$p/alsa-restore.conf" "$out/alsa-restore.service.d/omamobile-rango.conf"
-  ln -s "$p/$name" "$out/$name"
+  install -m644 "$p/watch.conf" "$out/omamobile-speaker-watch.service.d/10-rango.conf"
+  install -m644 "$p/alsa-restore.conf" "$out/alsa-restore.service.d/omamobile-rango.conf"
+  install -m644 "$p/$name" "$out/$name"
   ln -s "../$name" "$out/multi-user.target.wants/$name"
 }
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
