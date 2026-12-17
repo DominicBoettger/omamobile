@@ -1,0 +1,25 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Keep the original vendor unit on all other devices. Never enable the
+# protected backend for the AoC-only card or an incomplete speaker DT.
+set -euo pipefail
+export LC_ALL=C
+generate() {
+  local dt=$1 out=$2 lib=$3 aoc=$1/soc/aoc@9000000
+  local name=omamobile-speaker-protection.service
+  [[ -r $dt/compatible && -e $aoc/google,speaker-codecs ]] || return 0
+  grep -zFxq google,lga-rango "$dt/compatible" || return 0
+  [[ $(stat -c %s "$aoc/google,speaker-codecs") == 8 ]]
+  grep -zFxq okay "$aoc/status"
+  grep -zFxq okay "$dt/soc/spi@db13000/status"
+  [[ -f $lib/modprobe.d/omamobile-rango-audio.conf ]]
+  local p=$lib/omamobile-audio/rango
+  mkdir -p "$out"/{omamobile-speaker-watch.service.d,alsa-restore.service.d,multi-user.target.wants}
+  ln -s "$p/watch.conf" "$out/omamobile-speaker-watch.service.d/10-rango.conf"
+  ln -s "$p/alsa-restore.conf" "$out/alsa-restore.service.d/omamobile-rango.conf"
+  ln -s "$p/$name" "$out/$name"
+  ln -s "../$name" "$out/multi-user.target.wants/$name"
+}
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  generate /sys/firmware/devicetree/base "$1" /usr/lib
+fi

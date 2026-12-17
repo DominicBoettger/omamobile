@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+@prefix lv2: <http://lv2plug.in/ns/lv2core#> .
+<urn:omamobile:rango:makeup> a lv2:Plugin ;
+    <http://usefulinc.com/ns/doap#name> "Rango speaker makeup" ;
+    lv2:port
+    [ a lv2:InputPort, lv2:AudioPort ; lv2:index 0 ; lv2:symbol "left" ; lv2:name "left" ],
+    [ a lv2:InputPort, lv2:AudioPort ; lv2:index 1 ; lv2:symbol "right" ; lv2:name "right" ],
+    [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 2 ; lv2:symbol "out_l" ; lv2:name "out_l" ],
+    [ a lv2:OutputPort, lv2:AudioPort ; lv2:index 3 ; lv2:symbol "out_r" ; lv2:name "out_r" ] .

@@ -1,0 +1,80 @@
+#!/usr/bin/python3 -IB
+# SPDX-License-Identifier: MIT
+"""Exercise the preload order without mounting or accessing a real device."""
+from pathlib import Path
+import runpy
+import tempfile
+from unittest.mock import patch
+
+start = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'protect'))['start']
+p = start.__globals__
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    dt, aoc, spi, mod = (t / n for n in ('bus', 'aoc', 'spi', 'module'))
+    target = t / 'input'
+    for d in (dt, aoc, spi / 'drivers/cs35l43', spi / 'devices', mod):
+        d.mkdir(parents=True)
+    (aoc / 'google,speaker-codecs').write_bytes(bytes.fromhex('0000012000000121'))
+    devices = []
+    for side in range(2):
+        dev = spi / 'devices' / f'spi2.{side}'
+        devices.append(dev)
+        dev.mkdir()
+        node = dt / f'amplifier@{side}'
+        node.mkdir()
+        (dev / 'of_node').symlink_to(node)
+        (node / 'compatible').write_bytes(b'cirrus,cs35l43\0')
+        (node / 'reset-gpios').write_bytes(bytes.fromhex('000000120000000600000001'))
+        for key, value in [('reg', side), ('phandle', 288 + side),
+                           ('#sound-dai-cells', 0), ('cirrus,boost-peak-milliamp', 1800)]:
+            (node / key).write_bytes(value.to_bytes(4, 'big'))
+
+    for fault in ('missing', 'reader', 'early', 'early-card', 'bound', 'partial',
+                  'bad-ref', 'bus-error', 'ok'):
+        calls = []
+        if fault in ('early', 'early-card'):
+            (mod / p['MODULES'][int(fault == 'early-card')]).mkdir()
+        if fault == 'bound':
+            (devices[0] / 'driver').symlink_to(spi / 'drivers/cs35l43')
+        if fault == 'bad-ref':
+            (node / 'phandle').write_bytes(bytes(4))
+
+        def run(cmd, *args):
+            calls.append(cmd)
+            if cmd == 'unshare':
+                assert args[-1] == 'copy'
+                if fault == 'reader':
+                    raise ValueError
+                if fault != 'missing':
+                    (target / 'speaker.cal').touch(mode=0o400)
+            elif cmd == 'modprobe':
+                assert args == ('--ignore-install', 'snd-soc-cs35l43')
+                assert (target / 'speaker.cal').exists()
+                if fault == 'bus-error':
+                    raise ValueError
+                for d in devices[:1 if fault == 'partial' else 2]:
+                    (d / 'driver').symlink_to(spi / 'drivers/cs35l43')
+            else:
+                assert cmd in ('mount', 'umount')
+
+        def check(file, mode):
+            assert file.lstat().st_mode == mode
+
+        with patch.dict(p, INPUT=target, MODULE=mod, DT=dt, AOC=aoc, SPI=spi,
+                        inputs=lambda: None, staging=lambda: None, private=check, run=run), \
+             patch.object(Path, 'samefile', return_value=True), \
+             patch('signal.pthread_sigmask'), patch('time.sleep'):
+            try:
+                start()
+            except (ValueError, FileNotFoundError, TimeoutError):
+                assert fault != 'ok'
+            else:
+                assert fault == 'ok'
+        assert not target.exists()
+        assert ('modprobe' in calls) == (fault in ('partial', 'bus-error', 'ok'))
+        for d in devices:
+            (d / 'driver').unlink(missing_ok=True)
+        for d in mod.iterdir():
+            d.rmdir()
+        (node / 'phandle').write_bytes((289).to_bytes(4, 'big'))
+print('ok - paired probe, missing calibration, early loads, bind and cleanup')

@@ -1,0 +1,104 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Exercise only staged files, without probing a host card.
+set -euo pipefail
+root=${1:?package root}
+p=$root/usr/share/omamobile-audio/profiles/rango
+u=$p/ucm2
+h=$u/Google/rango/HiFi.conf
+card=$u/conf.d/lga-aoc-audio/lga-aoc-audio.conf
+for side in L R; do
+  grep -Fq "name='$side Speaker Protection'" "$card"
+  grep -Fq "name='$side Digital PCM Volume' 817" "$h"
+  grep -Fq "name='$side Amp Gain' 1" "$h"
+done
+! grep -Eq 'Earpiece|@[A-Z]+@' "$h" || exit 1
+cmp "$h" "$root/usr/share/alsa/ucm2/Google/rango/HiFi.conf"
+cmp "$p/rango-speaker.lua" "$root/usr/share/wireplumber/scripts/rango-speaker.lua"
+grep -Fq 'urn:omamobile:rango:makeup' "$p/rango-speaker.lua"
+python3 -IB - "$root/usr/lib/lv2/rango-makeup.lv2/makeup.so" <<'PY'
+import ctypes as c
+import sys
+lib = c.CDLL(sys.argv[1])
+lib.lv2_descriptor.argtypes = [c.c_uint32]
+lib.lv2_descriptor.restype = c.POINTER(c.c_char_p)
+assert lib.lv2_descriptor(0)[0] == b'urn:omamobile:rango:makeup'
+assert not lib.lv2_descriptor(1)
+PY
+if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
+  t=$(mktemp -d)
+  trap 'rm -rf "$t"' EXIT
+  mkdir -p "$t/conf.virt.d"
+  cp -r /usr/share/alsa/ucm2/{ucm.conf,lib} "$u/Google" "$t/"
+  sed -i 's/${CardId}/0/g' "$t/Google/rango/HiFi.conf"
+  # A virtual card has no kernel controls. Exercise both branches of
+  # the nested conditions by substituting the two control predicates.
+  for l in 0 1; do
+    for r in 0 1; do
+      sed -e '/Type ControlExists/d' \
+        -e "/Control .*L Speaker/c\\ Type String\\n String1  \"$l\"\\n String2 \"1\"" \
+        -e "/Control .*R Speaker/c\\ Type String\\n String1  \"$r\"\\n String2 \"1\"" \
+        "$card" >"$t/conf.virt.d/rangotest.conf"
+      query() { ALSA_CONFIG_UCM2=$t alsaucm -c rangotest "$@"; }
+      if [[ $l$r == 11 ]]; then
+        [[ $(query get PlaybackPCM/Speaker/HiFi) == *hw:0,0 ]]
+        [[ $(query get CapturePCM/Mic/HiFi) == *hw:0,0 ]]
+      else
+        out=$(query list _verbs 2>&1 || :)
+        [[ $out != *HiFi* ]]
+      fi
+    done
+  done
+fi
+echo "ok - Rango profile, LV2 descriptor, UCM pair and inactive policy"
+./profiles/rango/test/start
+! grep -Eq "^blacklist snd_soc_(cs35l43|lga_aoc)$" "$root/usr/lib/modprobe.d/omamobile-audio.conf" || exit 1
+for rel in usr/lib/modprobe.d/omamobile-rango-audio.conf etc/udev/rules.d/90-alsa-restore.rules \
+    usr/share/pipewire/pipewire.conf.d/52-omamobile-rango.conf \
+    usr/share/wireplumber/wireplumber.conf.d/52-omamobile-rango.conf; do
+  [[ ! -e $root/$rel && ! -L $root/$rel ]]
+done
+(
+  source "$root/usr/lib/systemd/system-generators/omamobile-rango-audio"
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  dt=$tmp/tree out=$tmp/units lib=$tmp/lib
+  aoc=$dt/soc/aoc@9000000
+  spi=$dt/soc/spi@db13000
+  mkdir -p "$aoc" "$spi" "$out" "$lib/modprobe.d"
+  ln -s "$root/usr/lib/omamobile-audio" "$lib/"
+  printf 'okay\0' >"$aoc/status"
+  printf 'okay\0' >"$spi/status"
+  printf '\0\0\1\40\0\0\1\41' >"$aoc/google,speaker-codecs"
+  # Even another Laguna device with the same nodes must get no overrides.
+  for device in cheetah raven tegu husky stallion lga-mustang; do
+    printf 'google,%s\0google,lga\0' "$device" >"$dt/compatible"
+    generate "$dt" "$out" "$lib"
+    [[ -z $(ls -A "$out") ]]
+  done
+  printf 'google,lga-rango\0google,lga\0' >"$dt/compatible"
+  mv "$aoc/google,speaker-codecs" "$tmp/pair"
+  generate "$dt" "$out" "$lib"
+  [[ -z $(ls -A "$out") ]]
+  reject() {
+    if bash -ec 'source "$1"; generate "$2" "$3" "$4"' _ ./profiles/rango/generator "$dt" "$out" "$lib"; then
+      exit 1
+    fi
+    [[ -z $(ls -A "$out") ]]
+  }
+  cp "$tmp/pair" "$aoc/google,speaker-codecs"
+  reject
+  touch "$lib/modprobe.d/omamobile-rango-audio.conf"
+  for f in "$spi/status" "$aoc/status" "$aoc/google,speaker-codecs"; do
+    mv "$f" "$tmp/saved"
+    printf 'disabled\0' >"$f"
+    reject
+    mv "$tmp/saved" "$f"
+  done
+  generate "$dt" "$out" "$lib"
+  service=omamobile-speaker-protection.service
+  cmp "$out/multi-user.target.wants/$service" "profiles/rango/$service"
+  cmp "$out/omamobile-speaker-watch.service.d/10-rango.conf" profiles/rango/watch.conf
+  cmp "$out/alsa-restore.service.d/omamobile-rango.conf" profiles/rango/alsa-restore.conf
+)
+echo 'ok - DT generator selects only the protected Rango with board policy'

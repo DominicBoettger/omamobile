@@ -1,0 +1,129 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Rango backend for the speaker protection and watch services.
+set -euo pipefail
+export LC_ALL=C
+lib=/usr/lib/omamobile-audio/rango
+dt=/sys/firmware/devicetree/base
+dbg=/sys/kernel/debug/lga-aoc
+card=/proc/asound/lgaaocaudio
+fw=google/aoc-rango.bin
+digest=90f7d2017d946239c41725ae876b6e7926da5d2bc9da4c3be54497a04d112bfd
+
+expect() { [[ $(tr -d '\0' <"$1") == "$2" ]]; }
+
+firmware() {
+  local dir release
+  release=$(uname -r)
+  for dir in "updates/$release" updates "$release" .; do
+    if [[ -f /lib/firmware/$dir/$fw ]]; then
+      echo "$digest  /lib/firmware/$dir/$fw" | sha256sum --status -c - || return 1
+      return 0
+    fi
+  done
+  return 1
+}
+
+offline() {
+  [[ ! -e $card ]]
+  [[ $(head -1 "$dbg/services") == offline ]]
+  grep -q '^gsa_aoc_state: 0 (inactive)$' "$dbg/info"
+}
+
+online() {
+  local svc
+  for svc in audio_output_control audio_input_control audio_playback1 audio_capture0; do
+    grep -Eq "^[[:space:]]+[0-9]+ $svc( |$)" "$dbg/services" || return 1
+  done
+  [[ -d $card/pcm0p && -d $card/pcm0c ]]
+}
+
+control() { timeout 3 amixer -c lgaaocaudio "$@"; }
+
+health() {
+  local side
+  for side in L R; do
+    control cget "name='$side Speaker Protection'" | grep -Eq '^[[:space:]]*: values=on$' || return 1
+  done
+}
+
+mute() {
+  local rc=0 name
+  [[ -e $card ]] || return 0
+  for name in 'Playback Switch' 'L AMP Enable Switch' 'R AMP Enable Switch'; do
+    control -q cset "name='$name'" off || rc=1
+  done
+  return "$rc"
+}
+
+session() {
+  local name link src
+  for name in pipewire wireplumber; do
+    src=/usr/share/omamobile-audio/profiles/rango/$name.conf
+    link=/usr/share/$name/$name.conf.d/52-omamobile-rango.conf
+    [[ -s $src && $(readlink "$link") == /run/omamobile-rango-audio/"$name".conf ]]
+  done
+  [[ $(stat -c %u:%g:%a /run/omamobile-rango-audio) == 0:0:755 ]]
+  for name in pipewire wireplumber; do
+    ln -sfnT "/usr/share/omamobile-audio/profiles/rango/$name.conf" "/run/omamobile-rango-audio/$name.conf"
+  done
+}
+
+start() {
+  local i
+  grep -zqx 'google,lga-rango' "$dt/compatible"
+  [[ ! -e /etc/alsa/state-daemon.conf && ! -L /etc/alsa/state-daemon.conf ]]
+  [[ ! -e /sys/module/snd_soc_lga_aoc && ! -e /sys/module/snd_soc_cs35l43 ]]
+  expect "$dt/soc/aoc@9000000/firmware-name" "$fw"
+  firmware
+  offline
+  mkdir -m700 /run/omamobile-rango-audio.attempted
+  session
+  "$lib/protect"
+  offline
+  modprobe --ignore-install snd-soc-lga-aoc
+  local params=/sys/module/snd_soc_lga_aoc/parameters
+  expect "$params/playback_service" audio_playback1
+  expect "$params/capture_service" audio_capture0
+  expect "$params/ep_setup2" Y
+  offline
+  timeout 180 bash -c 'printf %s "$1" > "$2"' _ "$fw" "$dbg/load"
+  timeout 60 bash -c 'printf 1 > "$1"' _ "$dbg/start"
+  for ((i=0;i<80;i++)); do
+    if online; then
+      health || return 1
+      echo AUDIO_BOOT=ONLINE
+      return 0
+    fi
+    sleep 1
+  done
+  return 1
+}
+
+watch() {
+  local status=$card/pcm0p/sub0/status
+  while [[ -r $status ]]; do
+    # The kernel owns the deadline and the active stream. Its protection
+    # control refuses reads during a stream. Recheck a concurrent open.
+    if grep -qx closed "$status" && ! health; then
+      sleep 0.1
+      if grep -qx closed "$status"; then health || return 1; fi
+    fi
+    sleep 5
+  done
+  return 1
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  case "${1:-}" in
+    start) start ;;
+    mute) mute ;;
+    stop)
+      rc=0
+      mute || rc=$?
+      "$lib/protect" cleanup
+      exit "$rc" ;;
+    watch) watch ;;
+    *) exit 2 ;;
+  esac
+fi

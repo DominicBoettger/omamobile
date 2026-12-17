@@ -1,0 +1,33 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# alsactl restore or store for each sound card by its id, except the Rango
+# card: its amplifiers' levels and routes come from the UCM alone. Storing one
+# card keeps the other cards' saved entries.
+set -euo pipefail
+[[ $# == 1 && $1 =~ ^(restore|store)$ ]] || { echo "usage: $0 restore|store" >&2; exit 2; }
+rc=0
+for card in "${root:-}"/sys/class/sound/card*; do
+  [[ -e $card ]] || continue
+  device=
+  if [[ -L $card/device ]] && ! device=$(readlink -e "$card/device"); then
+    echo "${card##*/}: unreadable device" >&2
+    rc=1
+    continue
+  fi
+  [[ ${device##*/} != lga-aoc-audio ]] || continue
+  # Never without an id (all cards) and never by number.
+  if ! id=$(< "$card/id") || [[ ! $id =~ ^[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*$ ]]; then
+    echo "${card##*/}: no usable id" >&2
+    rc=1
+    continue
+  fi
+  # The Rango card always has its platform device.
+  if [[ -z $device && $id == lgaaocaudio* ]]; then
+    echo "${card##*/}: $id without its device" >&2
+    rc=1
+    continue
+  fi
+  # An id may look like an option, and alsactl without a card takes them all.
+  alsactl -- "$1" "$id" || rc=1
+done
+exit "$rc"
