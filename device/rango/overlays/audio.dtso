@@ -10,3 +10,16 @@
 &aoc {
 	google,speaker-codecs = <&amp_l>, <&amp_r>;
 };
+
+/* AoC authentication requires the GSA device and its mailbox. */
+&gsa_mba_syscon {
+	status = "okay";
+};
+
+&gsa_ap_0_mba {
+	status = "okay";
+};
+
+&gsa {
+	status = "okay";
+};
