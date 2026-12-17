@@ -892,3 +892,38 @@ grep -qx '500000' "$tcg_root/psy/max77779-charger/input_current_limit"
 grep -qx '7' "$tcg_root/thermal/cooling_device0/cur_state"
 
 echo "ok - omamobile-device-rango laguna-graphics-start, uwsm env.d, chromium-flags.conf, reboot-to, bluetooth coex/addr, and thermal-charger-guard"
+
+# No automatic codec probe, even as a dependency of the card.
+board=$tmp/stage
+for name in snd_soc_cs35l43 snd_soc_lga_aoc; do
+  block=$board/usr/lib/modprobe.d/omamobile-rango-audio.conf
+  grep -Fxq "blacklist $name" "$block"
+  grep -Fxq "install $name /usr/bin/false" "$block"
+done
+! grep -Eq '^snd[-_]soc[-_]lga[-_]aoc$' "$board/usr/lib/modules-load.d/laguna-rango.conf" || exit 1
+for d in pipewire wireplumber; do
+  [[ $(readlink "$board/usr/share/$d/$d.conf.d/52-omamobile-rango.conf") == /run/omamobile-rango-audio/"$d".conf ]]
+  grep -Fxq "L /run/omamobile-rango-audio/$d.conf - - - - /usr/lib/omamobile-device-rango/empty.conf" "$board/usr/lib/tmpfiles.d/omamobile-rango-audio.conf"
+done
+(
+  card=$board/usr/lib/omamobile-device-rango/aoc-card
+  dt=$tmp/audio-tree
+  mkdir -p "$dt/soc/"{spi@db13000,aoc@9000000}
+  printf 'google,lga-rango\0google,lga\0' >"$dt/compatible"
+  printf 'disabled\0' >"$dt/soc/spi@db13000/status"
+  modinfo() { return 0; }
+  modprobe() { echo "$*"; }
+  export -f modinfo modprobe
+  call() { bash -ec 'source "$1"; load_card "$2"' _ "$card" "$dt"; }
+  [[ $(call) == $'--ignore-install snd-soc-cs35l43\n--ignore-install snd-soc-lga-aoc' ]]
+  reject() {
+    if call >"$tmp/audio-load"; then exit 1; fi
+    [[ ! -s $tmp/audio-load ]]
+  }
+  printf 'okay\0' >"$dt/soc/spi@db13000/status"
+  reject
+  printf 'disabled\0' >"$dt/soc/spi@db13000/status"
+  touch "$dt/soc/aoc@9000000/google,speaker-codecs"
+  reject
+)
+echo 'ok - capture-only fallback refuses enabled SPI18 or speaker phandles'
