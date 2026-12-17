@@ -52,13 +52,14 @@ if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
 fi
 echo "ok - Rango profile, LV2 descriptor, UCM pair and inactive policy"
 ./profiles/rango/test/start
+! grep -Eq "^blacklist snd_soc_(cs35l43|lga_aoc)$" "$root/usr/lib/modprobe.d/omamobile-audio.conf" || exit 1
 ./profiles/rango/select "$root"
 units=$root/usr/lib/systemd/system
 cmp "$units/omamobile-speaker-protection.service" "$units/multi-user.target.wants/omamobile-speaker-protection.service"
 cmp "$h" "$root/usr/share/alsa/ucm2/Google/rango/HiFi.conf"
 cmp "$p/rango-speaker.lua" "$root/usr/share/wireplumber/scripts/rango-speaker.lua"
 for name in snd_soc_cs35l43 snd_soc_lga_aoc; do
-  grep -Fxq "blacklist $name" "$root/usr/lib/modprobe.d/omamobile-audio.conf"
+  grep -Fxq "blacklist $name" "$root/usr/lib/modprobe.d/omamobile-rango-audio.conf"
   grep -Fxq "install $name /usr/bin/false" "$root/usr/lib/modprobe.d/omamobile-rango-audio.conf"
 done
 ! grep -Eq 'snd[-_]soc' "$root/etc/modules-load.d/laguna-rango.conf" || exit 1

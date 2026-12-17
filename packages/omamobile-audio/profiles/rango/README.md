@@ -19,7 +19,7 @@ the TDM0 clock before either amp can run.
 
 Build both sound drivers as modules. Keep them out of the initramfs.
 The selected profile shadows Laguna's early modules-load list and
-retains its four unrelated entries. The common alias blacklist and
+retains its four unrelated entries. The per-device alias blacklist and
 device install rules block direct and dependency loads through modprobe.
 The existing protection service name gets a Laguna-specific unit because
 the GS201 dependency and platform conditions are incompatible. It starts
