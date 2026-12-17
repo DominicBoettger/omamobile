@@ -38,3 +38,10 @@ and a kernel with the AoC sound card and its speaker limits. Bring-up:
 `device/cheetah/AOC-PLAN.md`, stages C8, C8f and C9. The kernel should also carry `cirrus,dsp-no-hibernate`
 on both amplifiers (branch `omamobile-audio-amp`); the service holds them awake
 either way.
+
+## Pixel 10 Pro Fold (Rango)
+
+The [Rango media profile](profiles/rango/README.md) is staged for integration.
+It does not enable speaker playback. Keep the existing AoC-only setup until
+the matching kernel, calibration handoff and session policy have been
+validated together. Do not use the GS201 setup sequence on Laguna.
