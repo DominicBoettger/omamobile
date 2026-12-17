@@ -116,3 +116,16 @@
 	bt-wlan-reg-on-gpios = <&pinctrl_hsios 0xd 0 /* GPIO_ACTIVE_HIGH */>;
 	status = "okay";
 };
+
+/* AoC authentication requires the GSA device and its mailbox. */
+&gsa_mba_syscon {
+	status = "okay";
+};
+
+&gsa_ap_0_mba {
+	status = "okay";
+};
+
+&gsa {
+	status = "okay";
+};
