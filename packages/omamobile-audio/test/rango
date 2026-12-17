@@ -62,5 +62,5 @@ for name in snd_soc_cs35l43 snd_soc_lga_aoc; do
   grep -Fxq "blacklist $name" "$root/usr/lib/modprobe.d/omamobile-rango-audio.conf"
   grep -Fxq "install $name /usr/bin/false" "$root/usr/lib/modprobe.d/omamobile-rango-audio.conf"
 done
-! grep -Eq 'snd[-_]soc' "$root/etc/modules-load.d/laguna-rango.conf" || exit 1
+[[ ! -e $root/etc/modules-load.d/laguna-rango.conf ]]
 echo 'ok - selected Rango units, policy and session'

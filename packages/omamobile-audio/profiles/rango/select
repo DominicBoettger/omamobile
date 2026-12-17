@@ -12,7 +12,6 @@ units=$lib/systemd/system
 [[ -f $units/omamobile-speaker-watch.service && -f $p/limits ]]
 install -Dm755 -t "$lib/omamobile-audio/rango" policy protect alsactl
 install -Dm644 modules.conf "$lib/modprobe.d/omamobile-rango-audio.conf"
-install -Dm644 laguna-rango.conf "$root/etc/modules-load.d/laguna-rango.conf"
 install -Dm644 90-alsa-restore.rules "$root/etc/udev/rules.d/90-alsa-restore.rules"
 install -Dm644 alsa-restore.conf "$units/alsa-restore.service.d/omamobile-rango.conf"
 install -Dm644 protection.service "$units/omamobile-speaker-protection.service"
