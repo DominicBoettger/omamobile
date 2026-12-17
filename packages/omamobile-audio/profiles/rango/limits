@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+# Media only. Codes, not dB. The kernel rejects higher levels.
+max_gain=1
+max_pcm=817
+peak_ma=1800
+# S16 scale of the linked 900 Hz profile, relative to 3072.
+profile_peak=6129

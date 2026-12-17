@@ -1,0 +1,53 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Exercise only staged files, without probing a host card.
+set -euo pipefail
+root=${1:?package root}
+p=$root/usr/share/omamobile-audio/profiles/rango
+u=$p/ucm2
+h=$u/Google/rango/HiFi.conf
+card=$u/conf.d/lga-aoc-audio/lga-aoc-audio.conf
+for side in L R; do
+  grep -Fq "name='$side Speaker Protection'" "$card"
+  grep -Fq "name='$side Digital PCM Volume' 817" "$h"
+  grep -Fq "name='$side Amp Gain' 1" "$h"
+done
+! grep -Eq 'Earpiece|@[A-Z]+@' "$h" || exit 1
+[[ ! -e "$root/usr/share/alsa/ucm2/conf.d/lga-aoc-audio" ]]
+[[ ! -e "$root/usr/share/wireplumber/scripts/rango-speaker.lua" ]]
+grep -Fq 'urn:omamobile:rango:makeup' "$p/rango-speaker.lua"
+python3 -IB - "$root/usr/lib/lv2/rango-makeup.lv2/makeup.so" <<'PY'
+import ctypes as c
+import sys
+lib = c.CDLL(sys.argv[1])
+lib.lv2_descriptor.argtypes = [c.c_uint32]
+lib.lv2_descriptor.restype = c.POINTER(c.c_char_p)
+assert lib.lv2_descriptor(0)[0] == b'urn:omamobile:rango:makeup'
+assert not lib.lv2_descriptor(1)
+PY
+if command -v alsaucm >/dev/null && [[ -r /usr/share/alsa/ucm2/ucm.conf ]]; then
+  t=$(mktemp -d)
+  trap 'rm -rf "$t"' EXIT
+  mkdir -p "$t/conf.virt.d"
+  cp -r /usr/share/alsa/ucm2/{ucm.conf,lib} "$u/Google" "$t/"
+  sed -i 's/${CardId}/0/g' "$t/Google/rango/HiFi.conf"
+  # A virtual card has no kernel controls. Exercise both branches of
+  # the nested conditions by substituting the two control predicates.
+  for l in 0 1; do
+    for r in 0 1; do
+      sed -e '/Type ControlExists/d' \
+        -e "/Control .*L Speaker/c\\ Type String\\n String1  \"$l\"\\n String2 \"1\"" \
+        -e "/Control .*R Speaker/c\\ Type String\\n String1  \"$r\"\\n String2 \"1\"" \
+        "$card" >"$t/conf.virt.d/rangotest.conf"
+      query() { ALSA_CONFIG_UCM2=$t alsaucm -c rangotest "$@"; }
+      if [[ $l$r == 11 ]]; then
+        [[ $(query get PlaybackPCM/Speaker/HiFi) == *hw:0,0 ]]
+        [[ $(query get CapturePCM/Mic/HiFi) == *hw:0,0 ]]
+      else
+        out=$(query list _verbs 2>&1 || :)
+        [[ $out != *HiFi* ]]
+      fi
+    done
+  done
+fi
+echo "ok - Rango profile, LV2 descriptor, UCM pair and inactive policy"

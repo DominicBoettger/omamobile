@@ -1,0 +1,20 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Stage the profile without changing the host's session or ALSA policy.
+set -euo pipefail
+cd "$(dirname "$0")"
+root=${1:?package root}
+[[ $root == /* && $root != / ]]
+source ./limits
+[[ $max_gain == 1 && $max_pcm == 817 && $peak_ma == 1800 && $profile_peak == 6129 ]]
+dest=$root/usr/share/omamobile-audio/profiles/rango
+install -Dm644 -t "$dest" limits pipewire.conf wireplumber.conf rango-speaker.lua
+install -Dm644 ../../ucm2/conf.d/lga-aoc-audio/lga-aoc-audio.conf \
+  "$dest/ucm2/conf.d/lga-aoc-audio/lga-aoc-audio.conf"
+install -d "$dest/ucm2/Google/rango"
+sed -e "s/@GAIN@/$max_gain/g" -e "s/@PCM@/$max_pcm/g" \
+  ../../ucm2/Google/rango/HiFi.conf >"$dest/ucm2/Google/rango/HiFi.conf"
+plugin=$root/usr/lib/lv2/rango-makeup.lv2
+install -Dm644 -t "$plugin" makeup/*.ttl
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -Werror -fPIC -ffp-contract=off \
+  -DPROFILE_PEAK="$profile_peak" -shared makeup/makeup.c -lm -o "$plugin/makeup.so"

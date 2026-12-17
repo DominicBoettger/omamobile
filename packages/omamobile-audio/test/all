@@ -1322,3 +1322,4 @@ done
 [[ -z $(find "$tmp/root" -path '*wants*') ]] || fail "install enables nothing"
 [[ -z $(find "$tmp/root" -name '*.wmfw' -o -name '*.bin' -o -name '*.cal') ]] || fail "no firmware or calibration in the package"
 pass "install stages the package, enables nothing, ships no firmware"
+./test/rango "$tmp/root"
