@@ -33,3 +33,13 @@ install -Dm644 etc/omamobile-mirrorlist "$destination/etc/pacman.d/omamobile-mir
 install -Dm644 device.conf "$destination/usr/share/omamobile/device.conf"
 install -Dm644 LICENSE "$destination/usr/share/licenses/omamobile-device-rango/LICENSE"
 install -Dm644 version "$destination/usr/share/omamobile/device-rango/version"
+
+# Only the Rango image reserves these paths. The selected speaker service
+# publishes both session fragments in /run before it loads the card.
+install -Dm755 bin/aoc-card "$destination/usr/lib/omamobile-device-rango/aoc-card"
+install -Dm644 90-alsa-restore.rules "$destination/etc/udev/rules.d/90-alsa-restore.rules"
+for name in pipewire wireplumber; do
+  dir="$destination/usr/share/$name/$name.conf.d"
+  install -d "$dir"
+  ln -s "/run/omamobile-rango-audio/$name.conf" "$dir/52-omamobile-rango.conf"
+done

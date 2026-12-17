@@ -1,0 +1,21 @@
+#!/bin/bash
+# SPDX-License-Identifier: MIT
+# Keep the original AoC-only card on images without the speaker overlay.
+set -euo pipefail
+load_card() {
+  local soc=$1/soc
+  grep -zFxq google,lga-rango "$1/compatible"
+  [[ -d $soc/aoc@9000000 && ! -e $soc/aoc@9000000/google,speaker-codecs ]]
+  # The pre-overlay tree may lack the bus altogether. Never load a
+  # dependency outside the protection service if SPI18 can probe.
+  if [[ -d $soc/spi@db13000 ]]; then
+    grep -zFxq disabled "$soc/spi@db13000/status"
+  fi
+  if modinfo snd-soc-cs35l43 >/dev/null 2>&1; then
+    modprobe --ignore-install snd-soc-cs35l43
+  fi
+  modprobe --ignore-install snd-soc-lga-aoc
+}
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  load_card /sys/firmware/devicetree/base
+fi

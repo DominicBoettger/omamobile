@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Load the Laguna AoC card without speaker codecs
+ConditionPathExists=!/sys/firmware/devicetree/base/soc/aoc@9000000/google,speaker-codecs
+After=systemd-modules-load.service
+Before=systemd-user-sessions.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/omamobile-device-rango/aoc-card
