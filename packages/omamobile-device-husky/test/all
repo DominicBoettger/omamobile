@@ -88,6 +88,7 @@ for f in usr/bin/reboot-to \
          usr/lib/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf \
          usr/bin/omamobile-bt-addr usr/lib/systemd/system/omamobile-bt-addr@.service \
          usr/lib/udev/rules.d/80-omamobile-bt-addr.rules \
+         usr/bin/omamobile-wlan-mac usr/lib/udev/rules.d/80-omamobile-wlan-mac.rules \
          usr/lib/udev/rules.d/80-omamobile-husky-sensors.rules \
          usr/share/omamobile/device.conf \
          usr/share/omamobile/charge-limit.conf \
@@ -148,6 +149,29 @@ grep -qx 'After=omamobile-husky-display.service' "$tmp/root/usr/lib/systemd/syst
   || fail "the display manager can start before the display driver"
 grep -qx 'ConditionPathExists=/sys/bus/platform/devices/19470000.display-controller' "$tmp/root/usr/lib/systemd/system/omamobile-husky-display.service" \
   || fail "the display start runs (and fails) on a kernel without DECON0"
+# The Wi-Fi address: the script run on a scratch
+# device tree and /sys with a stand-in ip, for each address it must refuse.
+[[ -x $tmp/root/usr/bin/omamobile-wlan-mac ]] || fail "omamobile-wlan-mac is executable"
+grep -q 'DRIVERS=="brcmfmac", RUN+="/usr/bin/omamobile-wlan-mac \$name"' vendor/udev/rules.d/80-omamobile-wlan-mac.rules ||
+  fail "the Wi-Fi address rule passes the renamed link"
+w=$tmp/wlan-mac; mkdir -p "$w/bin" "$w/net/wlp1s0"
+printf '#!/bin/sh\necho "$@" >> "%s/ip.log"\n' "$w" > "$w/bin/ip"; chmod 755 "$w/bin/ip"
+wlan_mac() {  # ADDRESS-IN-DT FLAGS
+  printf '%s\0' "$1" > "$w/dt"; echo "$2" > "$w/net/wlp1s0/flags"
+  echo 02:00:00:00:00:01 > "$w/net/wlp1s0/address"; : > "$w/ip.log"
+  PATH=$w/bin:$PATH OMAMOBILE_DT_WLAN_MAC=$w/dt OMAMOBILE_NET_SYSFS=$w/net bash bin/omamobile-wlan-mac wlp1s0
+}
+wlan_mac 00:00:5E:00:53:01 0x1002 || fail "a valid address is accepted"
+[[ $(cat "$w/ip.log") == $'link set dev wlp1s0 down\nlink set dev wlp1s0 address 00:00:5e:00:53:01' ]] ||
+  fail "a link that is down gets the address and stays down"
+wlan_mac 00:00:5e:00:53:01 0x1003 || fail "a link that is up is accepted"
+[[ $(tail -1 "$w/ip.log") == 'link set dev wlp1s0 up' ]] || fail "a link that was up comes back up"
+doc=00:5e:00:53:01   # the last five octets of RFC 7042's documentation range: nobody's address
+for bad in 00:00:00:00:00:00 "01:$doc" "02:$doc" 00:00:5e:00:53 'not an address' ''; do
+  wlan_mac "$bad" 0x1002 || fail "a bad address is no error ($bad)"
+  [[ ! -s $w/ip.log ]] || fail "a bad address changes nothing ($bad)"
+done
+pass "omamobile-wlan-mac sets the bootloader's address and refuses zero, multicast, local and malformed ones"
 # bt-addr retry
 c=$tmp/root/usr/lib/systemd/system/omamobile-bt-addr@.service.d/10-retry.conf
 for l in Restart=on-failure RestartSec=5 StartLimitIntervalSec=300 StartLimitBurst=5; do grep -qx "$l" "$c" || fail "bt-addr retry: $l"; done

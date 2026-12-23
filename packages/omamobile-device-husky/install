@@ -52,6 +52,9 @@ install -Dm644 vendor/systemd/system/omamobile-bt-addr@.service \
   "$destination/usr/lib/systemd/system/omamobile-bt-addr@.service"
 install -Dm644 vendor/udev/rules.d/80-omamobile-bt-addr.rules \
   "$destination/usr/lib/udev/rules.d/80-omamobile-bt-addr.rules"
+install -Dm755 bin/omamobile-wlan-mac "$destination/usr/bin/omamobile-wlan-mac"
+install -Dm644 vendor/udev/rules.d/80-omamobile-wlan-mac.rules \
+  "$destination/usr/lib/udev/rules.d/80-omamobile-wlan-mac.rules"
 install -Dm644 vendor/udev/rules.d/80-omamobile-husky-sensors.rules \
   "$destination/usr/lib/udev/rules.d/80-omamobile-husky-sensors.rules"
 install -Dm644 vendor/systemd/system/plymouth-quit.service.d/10-omamobile-retain-splash.conf \
