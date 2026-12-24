@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # extract-vendor-firmware: stage device-specific firmware from the owner's
 # own image. Pixel factory images support cheetah, panther, lynx, raven,
-# tegu, komodo, husky, akita and kodiak. Dipper takes vendor, modem and Bluetooth
+# tegu, komodo, husky, akita, rango and kodiak. Dipper takes vendor, modem and Bluetooth
 # partition roots, and enchilada images of those partitions (-d).
 #
 # Proprietary firmware is not ours to redistribute, so Omamobile never
@@ -225,6 +225,24 @@
 # not copied, as on husky). The other files wait for drivers.
 # An OTA's vendor.img (from its payload.bin) works as SOURCE.
 #
+# The Pixel 10 Pro Fold (-d rango; <board> is "google,lga-rango"), Wi-Fi only,
+# with -r G7BB_7311_V11:
+#
+#   vendor/firmware/fw_bcmdhd.bin_4390_b1          -> brcm/brcmfmac4390b1-pcie.<board>.bin         (brcmfmac)
+#   vendor/firmware/bcmdhd.cal_USI_G7BB_7311_V11   -> brcm/brcmfmac4390b1-pcie.<board>.txt         (NVRAM)
+#   vendor/firmware/bcmdhd_clm.blob_4390_b1        -> brcm/brcmfmac4390b1-pcie.<board>.clm_blob    (regulatory)
+#   vendor/firmware/bcmdhd_txcap.blob_4390_b1      -> brcm/brcmfmac4390b1-pcie.<board>.txcap_blob  (TX capabilities)
+#
+# The names are those in LineageOS's list of the Fold's vendor files
+# (android_device_google_rango, rango/proprietary-files-vendor.txt). Google's
+# bcmdhd reads the radio module's ID from the chip and takes the module's
+# NVRAM (dhd_custom_cis.c: 11 73 is USI_G7BB_7311_V11); bcmdhd.cal_4390_b1 is
+# only its fallback. The image can't tell which module a phone has, and the
+# wrong NVRAM can mean the wrong transmit power, so -r is required. On stock
+# Android the driver shows the ID as "VID 7311" in its info_string parameter
+# (/sys/module/*/parameters/info_string). The files of Bluetooth, the AoC, the
+# GPU and the haptics wait for their drivers.
+#
 # The Pixel 11 Pro XL (-d kodiak; <board> is "google,malibu-kodiak"):
 # Names follow the planned google,malibu-kodiak board compatible; update when the first kodiak DTS lands.
 #
@@ -318,10 +336,12 @@ Usage: extract-vendor-firmware [-d DEV] [-o OUTDIR] [-w WORKDIR] [-f] SOURCE
   -o DIR   staging root to write into (default: ./out/vendor-firmware); a
            successful run replaces this script's earlier outputs there
   -w DIR   scratch directory for the ~1 GB vendor.img (default: a temp dir in \$TMPDIR)
-  -d DEV   cheetah (default), panther, lynx, raven, tegu, komodo, husky, akita, kodiak, dipper or enchilada
+  -d DEV   cheetah (default), panther, lynx, raven, tegu, komodo, husky, akita, rango, kodiak, dipper or enchilada
   -r RADIO komodo: add Wi-Fi and Bluetooth for G6BB_V27_KM4 (BCM4390 B1)
            only if you have identified this module on your phone. Without -r
            only cs40l26.wmfw is staged, replacing any earlier output
+           rango: required, G7BB_7311_V11, only if you have identified this
+           module on your phone (the header says how)
   -s SKU   husky: the hardware SKU (androidboot.hardware.sku), which picks the NVRAM
   -f       skip the device checks (android-info.txt board=$DEVICE, the vendor build.prop;
            enchilada's modem image build); dipper always requires vendor/build.prop
@@ -507,6 +527,22 @@ case $DEVICE_OPT in
       "firmware/cs40l26-dvl.bin|cs40l26-dvl.bin"
       "firmware/cs40l26-calib.wmfw|cs40l26-calib.wmfw"
     ) ;;
+  rango)
+    # Pixel 10 Pro Fold: the four Wi-Fi files of its BCM4390 B1, with the
+    # NVRAM of the module the owner has identified (the header)
+    [[ -n $RADIO ]] || die "rango needs -r with the radio module you have identified on your phone (see the header); nothing was staged"
+    [[ $RADIO == G7BB_7311_V11 ]] || die "unsupported Rango radio (expected G7BB_7311_V11)"
+    BOARD="google,lga-rango"
+    DEVICE="rango"
+    FW_BASE="brcmfmac4390b1-pcie"
+    WIFI_CHIP="4390b1"
+    BT_CHIP=""
+    MAP=(
+      "firmware/fw_bcmdhd.bin_4390_b1|brcm/$FW_BASE.$BOARD.bin"
+      "firmware/bcmdhd.cal_USI_G7BB_7311_V11|brcm/$FW_BASE.$BOARD.txt"
+      "firmware/bcmdhd_clm.blob_4390_b1|brcm/$FW_BASE.$BOARD.clm_blob"
+      "firmware/bcmdhd_txcap.blob_4390_b1|brcm/$FW_BASE.$BOARD.txcap_blob"
+    ) ;;
   kodiak)
     # Pixel 11 Pro XL: Wi-Fi (BCM4390 B1), Bluetooth (BCM4390B1), AoC under
     # kodiak's own name, CS40L26-compatible haptics files for CS40L27B, and
@@ -557,9 +593,9 @@ case $DEVICE_OPT in
       "bluetooth/image/crnv21.bin|qca/OnePlus/enchilada/crnv21.bin"
       "bluetooth/image/crbtfw21.tlv|qca/crbtfw21.tlv"
     ) ;;
-  *) die "unknown device $DEVICE_OPT (cheetah, panther, lynx, raven, tegu, komodo, husky, akita, kodiak, dipper or enchilada)" ;;
+  *) die "unknown device $DEVICE_OPT (cheetah, panther, lynx, raven, tegu, komodo, husky, akita, rango, kodiak, dipper or enchilada)" ;;
 esac
-[[ $DEVICE == komodo || -z $RADIO ]] || die "-r is for komodo only"
+[[ $DEVICE == komodo || $DEVICE == rango || -z $RADIO ]] || die "-r is for komodo and rango only"
 [[ $DEVICE == husky || -z $SKU ]] || die "-s is for husky only"
 # The camera data flow (tools/extract-camera-data) exists for cheetah only
 [[ $DEVICE == cheetah || -z $CAMERA_APEX ]] || die "-c is cheetah's (no camera support for $DEVICE yet)"
@@ -857,8 +893,8 @@ done
 
 # The AoC's sensor registry (which sensors this board has, their buses and
 # settings), read by omamobile-sensor-proxy; without it only virtual sensors.
-# No AoC staged for akita, komodo, dipper or enchilada.
-if [[ $DEVICE != akita && $DEVICE != komodo && -z $OWN_PARTS ]]; then
+# No AoC staged for akita, rango, komodo, dipper or enchilada.
+if [[ $DEVICE != akita && $DEVICE != rango && $DEVICE != komodo && -z $OWN_PARTS ]]; then
   reg="$new/usr/share/omamobile/sensors"
   get_dir etc/sensors/registry "$reg" ||
     die "/vendor/etc/sensors/registry is missing from this image or could not be copied"
