@@ -404,6 +404,7 @@ BOOTLOADER_SLOT_PROBE=yes'; do
   says "SLOT_A_WAY_BACK" && [[ ! -s $t/fastboot.log ]] || { cat "$t/out"; fail "$bad: refused by name, before any fastboot command"; }
 done
 descriptor > "$R/device/testdev/device.conf"
+grep -cx 'SLOT_A_WAY_BACK=no' "$SRC/device/rango/device.conf" >/dev/null || fail "the Pixel 10 Pro Fold's descriptor says SLOT_A_WAY_BACK=no"
 pass "SLOT_A_WAY_BACK=no: the same checks and commands, the factory image as the way back, and no text that sends the owner to slot A"
 
 # A phone that doesn't say which slot it runs from, or says something else,
