@@ -68,6 +68,30 @@ start 2585 3035; guard $HOT; echo 900 >"$inner/brightness"; guard $WARM; echo 28
 start 2585 3035; guard $HOT; reboot; guard $COOL; is "the level survives a reboot" 2585 3035
 [[ ! -e $t/level ]] || fail "nothing is kept once the level is back"
 start 2585 3035; guard $EMERGENCY; reboot; is "(systemd-backlight's 5 %)" 143 168; guard $WARM; is "after a hot shutdown" 1723 2023; guard $COOL; is "and once cool" 2585 3035
+# Killed between the write and the end of the cycle: the level is kept already.
+sed 's/^  apply_display_cap$/&; kill -9 $$/' bin/omamobile-thermal-charger-guard >"$t/killed"
+for temp in $WARM $EMERGENCY; do
+  start 2585 3035; guard $COOL; BREAK=". $t/killed" guard $temp 2>/dev/null || true
+  guard $temp; guard $COOL; is "a guard killed right after the cap, at $temp" 2585 3035
+done
+killed() { # die temperature
+  local rc=0; BREAK=". $t/killed" guard "$1" 2>/dev/null || rc=$?
+  ((rc == 137)) || fail "the guard was to be killed, not to end with $rc"
+}
+# Killed just before the write that brings a level back: it is still held.
+sed 's/^  # One level for every panel.*/  kill -9 $$/' bin/omamobile-thermal-charger-guard >"$t/killed"
+for temp in $WARM $EMERGENCY; do
+  start 2585 3035; guard $temp; killed $COOL
+  guard $COOL; is "a guard killed right before the way back, from $temp" 2585 3035
+done
+start 2585 3035; guard $HOT; killed $WARM; guard $WARM; guard $COOL; is "and before a looser cap" 2585 3035
+start 2585 3035; guard $HOT; reboot; echo "130.50 9.00" >"$t/proc/uptime"; killed $COOL
+guard $COOL; is "and in the first cycle of a boot, when only the file knows the level" 2585 3035; rm "$t/proc/uptime"
+# Killed once the file is there and before a cap: it is not kept for the next boot.
+sed 's/^ *save_display_level$/&; kill -9 $$/' bin/omamobile-thermal-charger-guard >"$t/killed"
+start 2585 3035; guard $COOL; killed $EMERGENCY; [[ -e $t/level ]] || fail "the file is there"
+guard $COOL; [[ ! -e $t/level ]] || fail "a file left by a killed guard goes once nothing is held"
+echo 800 >"$inner/brightness"; echo 939 >"$cover/brightness"; reboot; guard $COOL; is "and the next boot keeps the user's level" 800 939
 # systemd-backlight may come before the first cycle or after it.
 up() { echo "$1.50 9.00" >"$t/proc/uptime"; }
 for temp in $COOL $WARM $EMERGENCY; do

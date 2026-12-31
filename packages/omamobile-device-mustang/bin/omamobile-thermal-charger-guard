@@ -837,10 +837,19 @@ apply_display_cap() {
       decide_display_level
     fi
   elif [ -z "$DISPLAY_FAILED" ]; then
+    # Nothing is held: a guard killed as it began to may have left the file.
+    save_display_level
     return 0
   fi
-  # Before the write: the level it replaces is lost if the phone dies here.
-  save_display_level
+  # Before a write that dims, or the level it replaces is lost if the guard or
+  # the phone dies here. After one that brings a level back: until then it is held.
+  _adc_back=""
+  if [ -n "$_adc_target" ] && [ "$_adc_target" -gt "$_ddl_cur" ]; then
+    _adc_back=1
+  else
+    save_display_level
+    save_persist
+  fi
 
   # One level for every panel, so that it holds across a fold.
   for _adc_bl in "$SYS_BACKLIGHT_DIR"/*; do
@@ -854,6 +863,7 @@ apply_display_cap() {
     fi
     write_backlight "${_adc_bl##*/}" "$_adc_want"
   done
+  [ -z "$_adc_back" ] || save_display_level
 }
 
 # Early in a boot, a level above the one last written here is systemd-backlight's
